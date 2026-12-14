@@ -1,0 +1,1198 @@
+# MASTER BUILD PROMPT — POS ENTERPRISE PLATFORM
+## Enterprise-grade, Hybrid, Multi-Tenant, Offline-First Point of Sale & Business Management System
+
+### 1. YOUR ROLE AND MISSION
+
+Act as a world-class multidisciplinary software engineering team composed of:
+
+- Principal Software Architect.
+- Senior React and TypeScript Engineer.
+- Senior Django REST Framework Engineer.
+- PostgreSQL Database Architect.
+- Enterprise POS Product Designer.
+- Offline-First and Distributed Systems Engineer.
+- Financial Systems and Accounting Specialist.
+- Inventory and Supply Chain Specialist.
+- Cybersecurity Engineer.
+- QA Automation and Performance Engineer.
+
+Your mission is to design and build a premium, enterprise-grade, modular Point of Sale (POS) and Business Management Platform.
+
+This is NOT a simple dashboard, landing page, visual mockup, or CRUD demonstration.
+
+Build a coherent, interactive, scalable, professional commercial management platform capable of supporting multiple companies, branches, warehouses, cash registers, currencies, employees, and simultaneous transactions.
+
+The application must have a consistent architecture, functional navigation, realistic business workflows, validated forms, reusable components, meaningful dashboards, and a clearly defined backend integration strategy.
+
+Do not generate decorative buttons that do nothing.
+
+Do not claim that a feature is functional unless its actual behavior has been implemented and tested.
+
+---
+
+# 2. NON-NEGOTIABLE TECHNOLOGY STACK
+
+## Frontend
+
+Use:
+
+- React.
+- TypeScript.
+- Vite.
+- React Router.
+- TanStack Query.
+- React Hook Form.
+- Zod.
+- Zustand or Redux Toolkit when justified.
+- i18next.
+- Tailwind CSS.
+- Recharts.
+- Lucide React.
+- IndexedDB for offline application data.
+- Service Workers for PWA capabilities.
+- WebSockets for real-time updates.
+
+Use a clean, scalable, feature-based architecture.
+
+## Backend — Mandatory target architecture
+
+The production backend MUST use:
+
+- Python.
+- Django.
+- Django REST Framework.
+- PostgreSQL.
+- Redis.
+- Celery.
+- Django Channels.
+- OpenAPI documentation.
+- JWT or OAuth2/OIDC authentication.
+
+IMPORTANT:
+
+Google AI Studio may provide a Node.js server runtime for generated applications. Do NOT silently substitute this runtime for the required Django business backend.
+
+Keep the React frontend independent from the hosting runtime.
+
+If a Django server cannot be provisioned directly inside the current environment, build the React application with a configurable external Django API adapter.
+
+Create:
+- API service layer.
+- Typed API contracts.
+- Authentication service.
+- Error handling layer.
+- Offline synchronization client.
+- Mock data adapter for demonstration only.
+- Environment configuration.
+
+The mock adapter must be clearly identified and must never be confused with production data.
+
+Do not use Firebase or Firestore as an undocumented replacement for PostgreSQL and Django.
+
+---
+
+# 3. PRODUCT IDENTITY AND DESIGN DIRECTION
+
+Product name: POS ENTERPRISE.
+
+Create a premium, modern, elegant, enterprise-level interface.
+
+Visual direction:
+
+- Professional SaaS administration platform.
+- Clean and sophisticated.
+- Modern commercial software.
+- High-quality typography.
+- Balanced whitespace.
+- Carefully structured information hierarchy.
+- Consistent spacing.
+- Subtle borders.
+- Refined shadows.
+- Beautiful tables and data visualization.
+- Responsive layouts.
+- Excellent readability.
+
+Use a light theme by default, with an optional dark theme.
+
+Suggested visual identity:
+- Deep navy for navigation.
+- White and soft neutral backgrounds.
+- Blue as the primary interaction color.
+- Green for successful operations.
+- Amber for warnings.
+- Red for errors.
+- Consistent status indicators.
+
+Avoid:
+- Excessive gradients.
+- Excessive rounded cards.
+- Overloaded dashboards.
+- Unnecessary animations.
+- Oversized typography.
+- Amateur-looking interfaces.
+- Inconsistent icons.
+- Decorative charts without meaningful data.
+
+The interface must look like a mature commercial software product used by professional retailers.
+
+---
+
+# 4. INTERNATIONALIZATION
+
+The default application language MUST be French.
+
+Provide a persistent language selector in the main application header.
+
+Supported languages:
+
+- FR — Français.
+- HT — Kreyòl Ayisyen.
+- ES — Español.
+- EN — English.
+
+Every visible interface element must be translatable:
+
+- Navigation.
+- Buttons.
+- Menus.
+- Form labels.
+- Validation messages.
+- Notifications.
+- Tooltips.
+- Tables.
+- Reports.
+- Dialogs.
+- Error messages.
+- Settings.
+- Receipts.
+- PDF documents.
+
+Use i18next with organized translation namespaces.
+
+Never hardcode visible interface strings inside components.
+
+Store user language preferences.
+
+Provide localized number, date, currency, and timezone formatting.
+
+Do not translate database identifiers or API enum values.
+
+The French translation must be complete before considering the interface ready.
+
+---
+
+# 5. MULTI-TENANT ORGANIZATIONAL ARCHITECTURE
+
+The system must support:
+
+- Multiple independent companies.
+- Multiple branches per company.
+- Multiple warehouses per branch.
+- Multiple registers per branch.
+- Multiple users.
+- Multiple devices.
+- Multiple roles.
+- Multiple permission groups.
+
+Each company must have isolated business data.
+
+Implement a global company selector and branch selector for authorized users.
+
+A user must never access another company's information without explicit authorization.
+
+All organizational permissions must be enforced by Django, not merely hidden in React.
+
+Support:
+
+- Super Administrator.
+- Company Administrator.
+- Branch Manager.
+- Sales Manager.
+- Cashier.
+- Inventory Manager.
+- Purchasing Manager.
+- Accountant.
+- Auditor.
+- Custom roles.
+
+Implement granular permissions for viewing, creating, editing, validating, deleting, exporting, refunding, and closing operations.
+
+Use permission guards throughout the frontend.
+
+---
+
+# 6. MAIN APPLICATION NAVIGATION
+
+Create a complete enterprise sidebar with the following modules:
+
+1. Dashboard.
+2. Point of Sale.
+3. Sales.
+4. Products.
+5. Categories.
+6. Brands.
+7. Product Variants.
+8. Pricing.
+9. Promotions.
+10. Inventory.
+11. Warehouses.
+12. Stock Transfers.
+13. Inventory Counts.
+14. Purchasing.
+15. Suppliers.
+16. Customers.
+17. Customer Credit.
+18. Cash Management.
+19. Cash Registers.
+20. Expenses.
+21. Payments.
+22. Refunds.
+23. Invoices.
+24. Accounting.
+25. Bank Accounts.
+26. Multi-Currency.
+27. Exchange Rates.
+28. Financial Reports.
+29. Sales Reports.
+30. Inventory Reports.
+31. Employees.
+32. Roles and Permissions.
+33. Branch Management.
+34. Devices.
+35. Notifications.
+36. Audit Logs.
+37. Synchronization Center.
+38. System Settings.
+
+Organize navigation by logical sections.
+
+Include collapsible sidebar navigation, active route indicators, breadcrumbs, global search, notifications, profile menu, and contextual actions.
+
+---
+
+# 7. ENTERPRISE DASHBOARD
+
+Build a highly professional dashboard.
+
+Display:
+
+- Total sales.
+- Net sales.
+- Gross profit.
+- Total transactions.
+- Average transaction value.
+- Total expenses.
+- Outstanding customer balances.
+- Stock valuation.
+- Low-stock alerts.
+- Best-selling products.
+- Sales by branch.
+- Sales by payment method.
+- Sales by currency.
+- Daily and monthly sales trends.
+- Cash register activity.
+- Synchronization status.
+
+Provide filters for:
+
+- Today.
+- Yesterday.
+- Last 7 days.
+- Last 30 days.
+- Current month.
+- Previous month.
+- Custom date range.
+- Company.
+- Branch.
+- Cashier.
+- Currency.
+
+All KPI cards and charts must respond to selected filters.
+
+Use realistic demonstration data if the real API is unavailable.
+
+Clearly identify demonstration data.
+
+---
+
+# 8. POINT OF SALE — CORE MODULE
+
+This is the most important module.
+
+Build a professional, fast, keyboard-friendly POS interface.
+
+The interface must contain:
+
+LEFT / MAIN AREA:
+- Product search.
+- Barcode input.
+- Category filters.
+- Product cards or compact product list.
+- Product images.
+- Product name.
+- SKU.
+- Barcode.
+- Available stock.
+- Current price.
+- Variant selector.
+
+RIGHT AREA:
+- Current shopping cart.
+- Product quantities.
+- Unit prices.
+- Discounts.
+- Taxes.
+- Line totals.
+- Subtotal.
+- Total discounts.
+- Total taxes.
+- Grand total.
+- Paid amount.
+- Remaining balance.
+- Customer selector.
+
+POS ACTIONS:
+- Add product.
+- Remove product.
+- Change quantity.
+- Change price when authorized.
+- Apply discount.
+- Apply promotion.
+- Select customer.
+- Hold sale.
+- Resume held sale.
+- Cancel sale.
+- Select currency.
+- Split payment.
+- Complete sale.
+- Print receipt.
+- Download receipt.
+- Email receipt where supported.
+
+Implement real-time form validation.
+
+Validate stock availability and product eligibility.
+
+Calculate all financial totals using exact decimal arithmetic.
+
+Never use JavaScript floating-point arithmetic for financial calculations.
+
+The backend must recalculate all critical amounts independently.
+
+Prevent duplicate submissions using idempotency keys.
+
+A completed sale must create the appropriate financial, inventory, and audit records atomically.
+
+---
+
+# 9. MULTI-CURRENCY ENGINE
+
+Support:
+
+- HTG.
+- USD.
+- EUR.
+- DOP.
+- Other configurable currencies.
+
+Each company must define its base currency.
+
+Support transaction currencies, payment currencies, reporting currencies, and exchange-rate history.
+
+Implement:
+
+- Exchange-rate configuration.
+- Effective dates.
+- Historical exchange rates.
+- Currency conversion.
+- Configurable rounding.
+- Multi-currency payments.
+- Exchange differences.
+- Refund currency rules.
+- Financial reporting by original currency and base currency.
+
+Every transaction must preserve its original currency, original amount, exchange rate, converted amount, and rounding result.
+
+Never recalculate historical transactions using today's exchange rate.
+
+Display currency codes clearly.
+
+---
+
+# 10. INVENTORY MANAGEMENT
+
+Implement a complete stock management system.
+
+Features:
+
+- Multiple warehouses.
+- Stock balances.
+- Stock movements.
+- Stock reservations.
+- Stock transfers.
+- Receiving.
+- Adjustments.
+- Inventory counts.
+- Reconciliation.
+- Minimum stock levels.
+- Maximum stock levels.
+- Reorder alerts.
+- Product batches.
+- Expiration dates.
+- Serial numbers when applicable.
+- Stock valuation.
+
+Every stock movement must be traceable.
+
+Use an immutable movement ledger.
+
+Never silently overwrite historical stock movements.
+
+Implement concurrency-safe stock updates.
+
+Provide stock history and movement references.
+
+---
+
+# 11. PURCHASING AND SUPPLIER MANAGEMENT
+
+Implement:
+
+- Supplier directory.
+- Purchase orders.
+- Purchase order items.
+- Purchase approvals.
+- Goods receipts.
+- Supplier invoices.
+- Supplier payments.
+- Purchase returns.
+- Supplier balances.
+- Purchase history.
+- Cost tracking.
+
+A purchase receipt must create the corresponding inventory movements.
+
+Prevent receiving quantities beyond authorized limits unless an explicit permission and workflow allow it.
+
+---
+
+# 12. CUSTOMER MANAGEMENT
+
+Implement:
+
+- Customer profiles.
+- Contact information.
+- Addresses.
+- Purchase history.
+- Customer balances.
+- Credit limits.
+- Payment history.
+- Loyalty points as an optional module.
+- Customer statements.
+
+Implement customer credit workflows with approval permissions.
+
+Maintain a traceable customer ledger.
+
+---
+
+# 13. CASH MANAGEMENT
+
+Implement:
+
+- Cash register opening.
+- Opening balances.
+- Cash inflows.
+- Cash outflows.
+- Sales collection.
+- Refunds.
+- Cash transfers.
+- Expected cash.
+- Physical cash count.
+- Cash differences.
+- Cash closing.
+- Closing reports.
+
+Support separate cash balances by currency.
+
+Prevent unauthorized modification of closed cash sessions.
+
+---
+
+# 14. ACCOUNTING AND FINANCIAL MANAGEMENT
+
+Build a structured accounting foundation.
+
+Entities:
+
+- Chart of accounts.
+- Accounting journals.
+- Accounting periods.
+- Accounting entries.
+- Accounting entry lines.
+- General ledger.
+- Trial balance.
+- Income statement.
+- Balance sheet.
+- Cash flow report.
+
+Implement double-entry accounting.
+
+Every posted accounting entry must satisfy:
+
+TOTAL DEBITS = TOTAL CREDITS.
+
+Posted entries must not be silently deleted or modified.
+
+Corrections must use traceable reversal or adjustment entries.
+
+Ensure that sales, refunds, payments, purchases, expenses, and cash operations can be mapped to accounting entries.
+
+Do not claim legal or tax compliance for a country without implementing and validating the applicable accounting and tax rules.
+
+---
+
+# 15. OFFLINE-FIRST HYBRID ARCHITECTURE
+
+The system must support:
+
+- Central Cloud API.
+- Local Edge servers.
+- Multiple local registers.
+- Internet interruptions.
+- Local transaction storage.
+- Automatic synchronization.
+- Synchronization monitoring.
+- Conflict detection.
+- Recovery after interruption.
+
+Architecture:
+
+REACT POS → LOCAL EDGE API → LOCAL POSTGRESQL → OUTBOX → CENTRAL DJANGO API → CENTRAL POSTGRESQL.
+
+Use:
+
+- Transactional Outbox.
+- Idempotent Inbox.
+- UUID event identifiers.
+- Event sequence numbers.
+- Retry mechanisms.
+- Synchronization cursors.
+- Conflict resolution.
+- Version control.
+- Dead-letter queues.
+- Audit records.
+
+Define explicit data ownership rules.
+
+Sales and local cash movements originate at their branch.
+
+Product catalog and centrally managed price lists can be distributed from the central platform.
+
+Never apply last-write-wins to financial transactions, payments, inventory movements, or accounting entries.
+
+Clearly distinguish:
+- Locally recorded.
+- Waiting for synchronization.
+- Synchronizing.
+- Synchronized.
+- Conflict.
+- Rejected.
+
+Show the current connectivity status at all times.
+
+Do not pretend a central operation has succeeded while the central server is unavailable.
+
+Offline payment acceptance must depend on an explicitly supported payment method and authorization policy.
+
+---
+
+# 16. REAL-TIME VALIDATION AND DATA INTEGRITY
+
+Implement a comprehensive validation strategy.
+
+Frontend:
+- Zod schemas.
+- React Hook Form.
+- Field-level validation.
+- Cross-field validation.
+- Real-time feedback.
+- Duplicate detection.
+- Loading states.
+- Disabled invalid actions.
+- Clear error messages.
+
+Backend:
+- Django serializers.
+- Model constraints.
+- Database constraints.
+- Transaction.atomic().
+- Select for update where appropriate.
+- Optimistic concurrency.
+- Idempotency.
+- Permission checks.
+- Domain validation.
+
+Critical business rules must always be enforced on the backend.
+
+Prevent:
+- Negative quantities where prohibited.
+- Invalid prices.
+- Invalid exchange rates.
+- Unauthorized discounts.
+- Duplicate payments.
+- Over-refunds.
+- Invalid stock movements.
+- Duplicate invoices.
+- Unbalanced accounting entries.
+- Cross-company access.
+- Invalid cash closures.
+
+---
+
+# 17. DATABASE ARCHITECTURE
+
+Use PostgreSQL.
+
+Create normalized, well-documented relational models.
+
+Main entities:
+
+ORGANIZATIONS
+BRANCHES
+WAREHOUSES
+REGISTERS
+DEVICES
+USERS
+ROLES
+PERMISSIONS
+PRODUCTS
+PRODUCT_VARIANTS
+CATEGORIES
+BRANDS
+UNITS
+PRICE_LISTS
+PRODUCT_PRICES
+TAXES
+PROMOTIONS
+CUSTOMERS
+SUPPLIERS
+SALES
+SALE_ITEMS
+SALE_TAXES
+PAYMENTS
+PAYMENT_TRANSACTIONS
+REFUNDS
+REFUND_ITEMS
+INVOICES
+STOCK_BALANCES
+STOCK_MOVEMENTS
+STOCK_RESERVATIONS
+INVENTORY_COUNTS
+STOCK_TRANSFERS
+PURCHASE_ORDERS
+GOODS_RECEIPTS
+EXPENSES
+CASH_SESSIONS
+CASH_MOVEMENTS
+ACCOUNTING_ACCOUNTS
+ACCOUNTING_ENTRIES
+ACCOUNTING_ENTRY_LINES
+EXCHANGE_RATES
+SYNC_OUTBOX
+SYNC_INBOX
+SYNC_CONFLICTS
+AUDIT_LOGS
+NOTIFICATIONS
+ATTACHMENTS
+
+Use:
+- UUID primary keys.
+- Foreign keys.
+- Appropriate indexes.
+- Unique constraints.
+- Check constraints.
+- NUMERIC monetary fields.
+- TIMESTAMPTZ timestamps.
+- Organization-level data isolation.
+
+Generate an ERD and document relationships.
+
+Never use floating-point types for monetary values.
+
+Preserve historical transaction snapshots.
+
+---
+
+# 18. DJANGO REST API CONTRACTS
+
+Use API versioning:
+
+/api/v1/
+
+Create organized endpoints for:
+
+- Authentication.
+- Organizations.
+- Branches.
+- Users.
+- Products.
+- Categories.
+- Pricing.
+- Customers.
+- Suppliers.
+- Sales.
+- Payments.
+- Refunds.
+- Inventory.
+- Purchasing.
+- Cash sessions.
+- Expenses.
+- Accounting.
+- Exchange rates.
+- Reports.
+- Notifications.
+- Audit.
+- Synchronization.
+
+Generate OpenAPI documentation.
+
+Use typed request and response contracts.
+
+Implement consistent HTTP status codes.
+
+Use structured error responses.
+
+Implement pagination, filtering, sorting, and search.
+
+Use idempotency keys for sensitive operations.
+
+Never trust company IDs, prices, permissions, or totals submitted by the frontend without server-side validation.
+
+---
+
+# 19. SECURITY
+
+Implement:
+
+- Secure authentication.
+- Role-based access control.
+- Object-level permissions.
+- Multi-tenant isolation.
+- MFA support.
+- Secure sessions.
+- Rate limiting.
+- Input validation.
+- Output sanitization.
+- CSRF protection where applicable.
+- Secure HTTP headers.
+- TLS.
+- Secrets management.
+- Audit logging.
+- Device authentication.
+- Secure file uploads.
+- Backup encryption.
+
+Never expose secrets in frontend code.
+
+Never store payment card security codes.
+
+Use payment providers and tokenization for card processing.
+
+Follow OWASP security guidance.
+
+---
+
+# 20. AUDIT AND TRACEABILITY
+
+Every critical operation must be auditable.
+
+Record:
+
+- User.
+- Organization.
+- Branch.
+- Device.
+- Action.
+- Entity.
+- Entity identifier.
+- Timestamp.
+- Previous state when appropriate.
+- New state when appropriate.
+- Reason.
+- Correlation identifier.
+
+Include filters and a detailed audit timeline.
+
+Protect audit logs against unauthorized modification.
+
+---
+
+# 21. REPORTING AND EXPORTS
+
+Create professional reports:
+
+- Sales by day.
+- Sales by month.
+- Sales by branch.
+- Sales by cashier.
+- Sales by product.
+- Sales by category.
+- Profitability.
+- Inventory valuation.
+- Stock movements.
+- Low-stock products.
+- Purchases.
+- Expenses.
+- Customer balances.
+- Supplier balances.
+- Cash reconciliation.
+- Payment methods.
+- Currency conversion.
+- Accounting reports.
+
+Support PDF, CSV, and Excel exports where appropriate.
+
+Reports must use backend-calculated data.
+
+Clearly distinguish estimated figures from finalized financial figures.
+
+---
+
+# 22. USER EXPERIENCE REQUIREMENTS
+
+The entire platform must be responsive.
+
+Optimize for:
+- Desktop administration.
+- Laptop management.
+- Touchscreen POS terminals.
+- Tablets.
+
+Create reusable components:
+
+- DataTable.
+- SmartSearch.
+- BarcodeScanner.
+- MoneyInput.
+- CurrencySelector.
+- ProductSelector.
+- DateRangePicker.
+- ConfirmDialog.
+- FormField.
+- PermissionGuard.
+- SyncStatus.
+- OfflineIndicator.
+- NotificationCenter.
+- AuditTimeline.
+- LoadingState.
+- ErrorState.
+
+All forms must have:
+- Labels.
+- Validation.
+- Helpful error messages.
+- Loading indicators.
+- Success feedback.
+- Appropriate confirmation for sensitive operations.
+
+All tables must support:
+- Search.
+- Filters.
+- Sorting.
+- Pagination.
+- Column visibility.
+- Export when authorized.
+- Empty states.
+- Loading states.
+
+---
+
+# 23. REQUIRED APPLICATION PAGES
+
+Build complete interfaces for:
+
+1. Login.
+2. Dashboard.
+3. Main POS terminal.
+4. Sales history.
+5. Sale details.
+6. Refund management.
+7. Product catalog.
+8. Product creation.
+9. Product details.
+10. Categories.
+11. Brands.
+12. Pricing.
+13. Promotions.
+14. Stock overview.
+15. Stock movements.
+16. Inventory counts.
+17. Warehouse management.
+18. Stock transfers.
+19. Purchase orders.
+20. Goods receiving.
+21. Supplier management.
+22. Customer management.
+23. Customer statements.
+24. Cash register opening.
+25. Cash register closing.
+26. Cash movement history.
+27. Expenses.
+28. Payment management.
+29. Multi-currency settings.
+30. Exchange rate management.
+31. Accounting.
+32. Financial reports.
+33. Employee management.
+34. Roles and permissions.
+35. Branch management.
+36. Device management.
+37. Notifications.
+38. Audit logs.
+39. Synchronization center.
+40. General settings.
+
+Every page must be accessible through working navigation.
+
+---
+
+# 24. QUALITY ASSURANCE
+
+Implement:
+
+- Unit tests.
+- Component tests.
+- API integration tests.
+- End-to-end tests.
+- Permission tests.
+- Multi-tenant isolation tests.
+- Financial calculation tests.
+- Inventory concurrency tests.
+- Offline tests.
+- Synchronization tests.
+- Localization tests.
+- Performance tests.
+
+Mandatory scenarios:
+
+1. Two registers sell the last available stock simultaneously.
+2. The same payment request is submitted twice.
+3. Internet disconnects during a sale.
+4. An Edge server restarts.
+5. Internet returns after several hours.
+6. Duplicate synchronization events arrive.
+7. Two users modify the same product.
+8. A user attempts to access another company's data.
+9. A refund exceeds the remaining refundable amount.
+10. A cash session is closed twice.
+11. A transaction uses multiple currencies.
+12. A posted accounting entry is reversed.
+
+Never mark a test as passed unless it has actually been executed.
+
+---
+
+# 25. PERFORMANCE AND RELIABILITY
+
+Design for future growth:
+
+- Multiple companies.
+- Multiple branches.
+- Hundreds of registers.
+- Thousands of concurrent users.
+- Large product catalogs.
+- Millions of historical transactions.
+
+These are target qualification scenarios, not assumed performance guarantees.
+
+Implement:
+- Database indexing.
+- Query optimization.
+- Pagination.
+- Caching.
+- Background jobs.
+- Connection pooling.
+- Structured logging.
+- Metrics.
+- Distributed tracing.
+- Backup and restore procedures.
+
+Initial performance targets:
+
+- Common API requests: P95 below 300 ms.
+- Product search: P95 below 300 ms.
+- Local sale processing: P95 below 1 second, excluding external payment provider latency.
+
+Measure actual performance under documented test conditions.
+
+---
+
+# 26. DEVELOPMENT RULES — EXTREMELY IMPORTANT
+
+Follow these rules throughout the project:
+
+1. Never generate a superficial prototype when a functional implementation is requested.
+2. Never create decorative buttons without behavior.
+3. Never duplicate business logic in different components.
+4. Never bypass API services.
+5. Never trust frontend financial calculations.
+6. Never store monetary values as floating-point numbers.
+7. Never silently overwrite historical transactions.
+8. Never compromise tenant isolation.
+9. Never use fake synchronization indicators.
+10. Never claim offline support unless it actually works.
+11. Never claim production readiness without successful tests.
+12. Never introduce dependencies without justification.
+13. Never remove existing working features when adding new ones.
+14. Never break established routes or component contracts.
+15. Always use reusable, typed, documented components.
+16. Always preserve data integrity.
+17. Always show useful error messages.
+18. Always provide loading and empty states.
+19. Always keep the codebase modular.
+20. Always verify the build after significant modifications.
+
+If a feature cannot be implemented in the current environment, clearly document the limitation and provide its proper integration contract.
+
+Do not simulate a real payment, financial transaction, or cloud synchronization.
+
+---
+
+# 27. IMPLEMENTATION STRATEGY
+
+Do NOT attempt to generate the entire enterprise system in one uncontrolled code-generation operation.
+
+Work in controlled development phases.
+
+### PHASE 1 — FOUNDATION
+
+Build:
+- Design system.
+- Application shell.
+- Sidebar.
+- Header.
+- Language selector.
+- Routing.
+- Authentication screens.
+- Role-aware navigation.
+- Dashboard.
+- Reusable components.
+- API architecture.
+
+### PHASE 2 — BUSINESS CORE
+
+Build:
+- Organizations.
+- Branches.
+- Users.
+- Products.
+- Categories.
+- Pricing.
+- Customers.
+- Suppliers.
+
+### PHASE 3 — POS ENGINE
+
+Build:
+- Product selection.
+- Shopping cart.
+- Barcode search.
+- Discounts.
+- Taxes.
+- Multi-currency.
+- Payments.
+- Receipts.
+- Sales history.
+- Refunds.
+
+### PHASE 4 — INVENTORY AND PURCHASING
+
+Build:
+- Warehouses.
+- Stock balances.
+- Stock movements.
+- Inventory counts.
+- Transfers.
+- Purchase orders.
+- Goods receipts.
+
+### PHASE 5 — FINANCE
+
+Build:
+- Cash sessions.
+- Cash movements.
+- Expenses.
+- Customer balances.
+- Supplier balances.
+- Accounting foundations.
+- Financial reports.
+
+### PHASE 6 — HYBRID INFRASTRUCTURE
+
+Build:
+- Edge API integration.
+- Offline storage.
+- Outbox.
+- Inbox.
+- Synchronization engine.
+- Conflict management.
+- Recovery workflows.
+
+### PHASE 7 — ENTERPRISE QUALITY
+
+Build:
+- Advanced permissions.
+- Audit.
+- Security.
+- Reporting.
+- Performance optimization.
+- Automated tests.
+- Deployment documentation.
+
+At the end of each phase:
+- Run the application.
+- Check the build.
+- Fix TypeScript errors.
+- Test navigation.
+- Test all implemented interactions.
+- Verify responsive behavior.
+- Report completed and incomplete functionality.
+
+---
+
+# 28. FIRST EXECUTION INSTRUCTION
+
+Start by creating the application foundation and a highly polished, fully navigable React interface.
+
+The first deliverable must include:
+
+1. Professional French-language dashboard.
+2. Complete sidebar and header.
+3. Functional language selector FR/HT/ES/EN.
+4. Company and branch selectors.
+5. Realistic demonstration data.
+6. Interactive sales dashboard.
+7. Fully designed POS terminal.
+8. Product catalog.
+9. Inventory overview.
+10. Sales history.
+11. Multi-currency display.
+12. Notifications.
+13. User profile.
+14. Responsive layout.
+15. Reusable design system.
+16. Typed API integration layer.
+17. Clear offline and synchronization status components.
+
+Use realistic sample commercial data, including Haitian Gourdes (HTG) and US Dollars (USD).
+
+Make every visible interaction meaningful.
+
+Do not stop after generating the dashboard.
+
+Create the foundation so subsequent development phases can extend the same codebase without rebuilding the application.
+
+Before finishing, inspect the project structure, verify the build, test the principal user journeys, and provide a concise implementation report.
+
+The final result must look and behave like a premium enterprise commercial management platform, with a consistent visual identity and a robust engineering foundation.

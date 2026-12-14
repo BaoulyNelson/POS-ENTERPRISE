@@ -1,0 +1,6 @@
+{
+  "name": "POS ENTERPRISE",
+  "description": "Plateforme de Point de Vente et de Gestion Commerciale Multi-Sociétés, Multi-Devises et Offline-First.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

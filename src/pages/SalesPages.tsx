@@ -1,0 +1,455 @@
+import React, { useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, CheckCircle2, Printer, RotateCcw, ShoppingCart } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate, useParams } from 'react-router-dom';
+import { DataTable, type DataTableColumn } from '@/src/components/ui/DataTable';
+import {
+  CurrencyDisplay,
+  ErrorState,
+  KpiCard,
+  LoadingState,
+  ModalShell,
+  PageHeader,
+  PermissionGuard,
+  StatusText,
+  SyncStatusLabel,
+} from '@/src/components/ui/SharedWidgets';
+import { apiClient, type ApiError } from '@/src/services/apiClient';
+import { useAppStore } from '@/src/store/useAppStore';
+import type { RefundRecord, Sale } from '@/src/types/domain';
+import { addMoney, convertCurrency, formatDateTime, formatNumber } from '@/src/utils/money';
+
+type SaleFilter = 'ALL' | 'COMPLETED' | 'REFUNDED' | 'WAITING_SYNC';
+
+export function SalesHistoryPage() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const { activeOrganizationId, reportingCurrency, language } = useAppStore();
+  const [statusFilter, setStatusFilter] = useState<SaleFilter>('ALL');
+
+  const { data: sales = [], isLoading, error, refetch } = useQuery({
+    queryKey: ['sales', activeOrganizationId],
+    queryFn: () => apiClient.getSales(activeOrganizationId),
+  });
+  const { data: rates = [] } = useQuery({
+    queryKey: ['exchangeRates', activeOrganizationId],
+    queryFn: () => apiClient.getExchangeRates(activeOrganizationId),
+  });
+
+  const filtered = useMemo(() => {
+    if (statusFilter === 'ALL') return sales;
+    if (statusFilter === 'WAITING_SYNC') {
+      return sales.filter((s) => s.syncStatus !== 'SYNCHRONIZED');
+    }
+    if (statusFilter === 'REFUNDED') {
+      return sales.filter((s) => s.status === 'REFUNDED' || s.status === 'PARTIAL_REFUND');
+    }
+    return sales.filter((s) => s.status === statusFilter);
+  }, [sales, statusFilter]);
+
+  const totalVolume = useMemo(() => {
+    return filtered.reduce(
+      (acc, s) =>
+        addMoney(
+          acc,
+          convertCurrency(s.grandTotal, s.currency, reportingCurrency, rates).convertedAmount
+        ),
+      '0.00'
+    );
+  }, [filtered, reportingCurrency, rates]);
+
+  const pendingSyncCount = sales.filter((s) => s.syncStatus !== 'SYNCHRONIZED').length;
+
+  if (isLoading) return <LoadingState />;
+  if (error) return <ErrorState message={(error as Error).message} onRetry={() => refetch()} />;
+
+  const columns: DataTableColumn<Sale>[] = [
+    {
+      key: 'receiptNumber',
+      header: t('pos.receiptNumber'),
+      accessor: (r) => r.receiptNumber,
+      render: (r) => (
+        <span className="font-mono font-semibold text-blue-600 dark:text-blue-400">
+          {r.receiptNumber}
+        </span>
+      ),
+    },
+    {
+      key: 'createdAt',
+      header: t('common.date'),
+      accessor: (r) => r.createdAt,
+      render: (r) => (
+        <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+          {formatDateTime(r.createdAt, language)}
+        </span>
+      ),
+    },
+    {
+      key: 'branchName',
+      header: t('common.branch'),
+      accessor: (r) => r.branchName,
+    },
+    {
+      key: 'customerName',
+      header: t('pos.customer'),
+      accessor: (r) => r.customerName,
+    },
+    {
+      key: 'cashierName',
+      header: t('dashboard.cashierFilter'),
+      accessor: (r) => r.cashierName,
+    },
+    {
+      key: 'grandTotal',
+      header: t('common.total'),
+      align: 'right',
+      accessor: (r) => Number(r.grandTotal),
+      render: (r) => <CurrencyDisplay amount={r.grandTotal} currency={r.currency} className="font-semibold" />,
+    },
+    {
+      key: 'status',
+      header: t('common.status'),
+      accessor: (r) => r.status,
+      render: (r) => (
+        <StatusText
+          tone={r.status === 'COMPLETED' ? 'success' : 'warning'}
+          icon={r.status === 'COMPLETED' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
+          label={r.status}
+        />
+      ),
+    },
+    {
+      key: 'syncStatus',
+      header: 'Sync',
+      accessor: (r) => r.syncStatus,
+      render: (r) => <SyncStatusLabel status={r.syncStatus} />,
+    },
+  ];
+
+  const filterTabs: Array<{ id: SaleFilter; label: string }> = [
+    { id: 'ALL', label: 'Toutes' },
+    { id: 'COMPLETED', label: 'Complétées' },
+    { id: 'REFUNDED', label: 'Remboursées' },
+    { id: 'WAITING_SYNC', label: 'En attente Sync' },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={t('nav.sales')}
+        subtitle="Journal consolidé des ventes multi-caisses avec traçabilité de synchronisation et snapshots de change."
+        actions={
+          <button
+            type="button"
+            onClick={() => navigate('/pos')}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-md transition-colors whitespace-nowrap"
+          >
+            <ShoppingCart className="w-3.5 h-3.5" />
+            {t('pos.newSale')}
+          </button>
+        }
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <KpiCard
+          label={`Volume filtré (${reportingCurrency})`}
+          value={<CurrencyDisplay amount={totalVolume} currency={reportingCurrency} />}
+        />
+        <KpiCard
+          label="Transactions affichées"
+          value={formatNumber(filtered.length, language)}
+        />
+        <KpiCard
+          label="Transactions en attente Sync"
+          value={formatNumber(pendingSyncCount, language)}
+          tone={pendingSyncCount > 0 ? 'warning' : 'success'}
+          onClick={() => navigate('/sync-center')}
+        />
+      </div>
+
+      <DataTable
+        data={filtered}
+        columns={columns}
+        rowKey={(r) => r.id}
+        exportFileName="historique_ventes"
+        onRowClick={(r) => navigate(`/sales/${r.id}`)}
+        toolbarExtra={
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
+            {filterTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setStatusFilter(tab.id)}
+                className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                  statusFilter === tab.id
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        }
+      />
+    </div>
+  );
+}
+
+export function SaleDetailPage() {
+  const { id } = useParams();
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { activeOrganizationId, language, hasPermission } = useAppStore();
+
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundReason, setRefundReason] = useState('');
+  const [refundError, setRefundError] = useState<string | null>(null);
+
+  const { data: sales = [], isLoading } = useQuery({
+    queryKey: ['sales', activeOrganizationId],
+    queryFn: () => apiClient.getSales(activeOrganizationId),
+  });
+  const sale = sales.find((s) => s.id === id);
+
+  if (isLoading) return <LoadingState />;
+  if (!sale) return <ErrorState message="Transaction introuvable dans cette société." onRetry={() => navigate('/sales')} />;
+
+  const handleRefundSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRefundError(null);
+    try {
+      await apiClient.createRefund({
+        saleId: sale.id,
+        amount: refundAmount,
+        reason: refundReason,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['sales'] });
+      await queryClient.invalidateQueries({ queryKey: ['refunds'] });
+      setRefundOpen(false);
+      setRefundAmount('');
+      setRefundReason('');
+    } catch (err) {
+      setRefundError((err as ApiError).message);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/sales')}
+            className="p-2 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div>
+            <h1 className="text-xl font-display font-bold font-mono">{sale.receiptNumber}</h1>
+            <p className="text-xs text-slate-500">
+              {sale.branchName} · {sale.registerName} · {formatDateTime(sale.createdAt, language)}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 no-print">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            {t('common.print')}
+          </button>
+          {hasPermission('sales.refund') && sale.status !== 'REFUNDED' && (
+            <button
+              type="button"
+              onClick={() => {
+                setRefundAmount(sale.grandTotal);
+                setRefundOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              {t('nav.refunds')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-sm font-semibold">
+            Lignes de facture
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                <tr>
+                  <th className="px-4 py-2.5">SKU / Article</th>
+                  <th className="px-4 py-2.5 text-right">Qté</th>
+                  <th className="px-4 py-2.5 text-right">PU</th>
+                  <th className="px-4 py-2.5 text-right">Taxe</th>
+                  <th className="px-4 py-2.5 text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {sale.items.map((item) => (
+                  <tr key={item.id} className="h-11">
+                    <td className="px-4 py-2">
+                      <div className="font-medium text-slate-900 dark:text-slate-100">{item.name}</div>
+                      <div className="font-mono text-[11px] text-slate-400">{item.sku}</div>
+                    </td>
+                    <td className="px-4 py-2 text-right font-mono tabular-nums">{item.quantity}</td>
+                    <td className="px-4 py-2 text-right">
+                      <CurrencyDisplay amount={item.unitPrice} currency={sale.currency} />
+                    </td>
+                    <td className="px-4 py-2 text-right">
+                      <CurrencyDisplay amount={item.taxAmount} currency={sale.currency} />
+                    </td>
+                    <td className="px-4 py-2 text-right font-semibold">
+                      <CurrencyDisplay amount={item.lineTotal} currency={sale.currency} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-2.5 text-xs">
+            <h3 className="text-sm font-semibold mb-2">Synthèse financière (Snapshot figé)</h3>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Client</span>
+              <span className="font-medium">{sale.customerName}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Caissier</span>
+              <span>{sale.cashierName}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">Taux historique</span>
+              <span className="font-mono">{sale.exchangeRate}</span>
+            </div>
+            <div className="flex justify-between pt-2.5 border-t border-slate-100 dark:border-slate-800 font-bold text-sm">
+              <span>Total TTC</span>
+              <CurrencyDisplay amount={sale.grandTotal} currency={sale.currency} />
+            </div>
+            <div className="flex justify-between text-slate-500">
+              <span>Équivalent devise de base</span>
+              <CurrencyDisplay amount={sale.baseGrandTotal} currency={sale.baseCurrency} />
+            </div>
+            <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
+              <SyncStatusLabel status={sale.syncStatus} />
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-2 text-xs">
+            <h3 className="text-sm font-semibold mb-1">Règlements enregistrés</h3>
+            {sale.payments.map((p) => (
+              <div key={p.id} className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                <span>
+                  {t(`pos.paymentMethods.${p.method}`)}{' '}
+                  {p.reference ? <span className="font-mono text-slate-400">({p.reference})</span> : null}
+                </span>
+                <CurrencyDisplay amount={p.amount} currency={p.currency} className="font-semibold" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <ModalShell
+        open={refundOpen}
+        title="Émettre un remboursement / avoir"
+        subtitle={`Facture ${sale.receiptNumber} · Montant max ${sale.grandTotal} ${sale.currency}`}
+        onClose={() => setRefundOpen(false)}
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleRefundSubmit} className="space-y-4">
+          {refundError && (
+            <div className="p-2.5 text-xs bg-red-50 border border-red-200 text-red-700 rounded">
+              {refundError}
+            </div>
+          )}
+          <div>
+            <label className="block text-xs font-medium mb-1">
+              Montant à rembourser ({sale.currency})
+            </label>
+            <input
+              type="number"
+              step="0.01"
+              required
+              value={refundAmount}
+              onChange={(e) => setRefundAmount(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Motif obligatoire</label>
+            <textarea
+              required
+              rows={3}
+              value={refundReason}
+              onChange={(e) => setRefundReason(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setRefundOpen(false)}
+              className="px-4 py-2 text-xs bg-slate-100 dark:bg-slate-800 rounded-md"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md"
+            >
+              Confirmer l’avoir
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+    </div>
+  );
+}
+
+export function RefundsPage() {
+  const { t } = useTranslation();
+  const { activeOrganizationId, language } = useAppStore();
+  const { data: refunds = [], isLoading } = useQuery({
+    queryKey: ['refunds', activeOrganizationId],
+    queryFn: () => apiClient.getRefunds(activeOrganizationId),
+  });
+
+  if (isLoading) return <LoadingState />;
+
+  const columns: DataTableColumn<RefundRecord>[] = [
+    { key: 'refundNumber', header: 'N° Avoir', accessor: (r) => r.refundNumber, render: (r) => <span className="font-mono font-semibold">{r.refundNumber}</span> },
+    { key: 'receiptNumber', header: 'Facture d’origine', accessor: (r) => r.receiptNumber, render: (r) => <span className="font-mono">{r.receiptNumber}</span> },
+    { key: 'customerName', header: 'Client', accessor: (r) => r.customerName },
+    { key: 'reason', header: 'Motif', accessor: (r) => r.reason },
+    { key: 'refundAmount', header: 'Montant', align: 'right', accessor: (r) => Number(r.refundAmount), render: (r) => <CurrencyDisplay amount={r.refundAmount} currency={r.currency} className="font-semibold text-red-600" /> },
+    { key: 'createdAt', header: t('common.date'), accessor: (r) => r.createdAt, render: (r) => <span className="font-mono text-xs">{formatDateTime(r.createdAt, language)}</span> },
+    { key: 'syncStatus', header: 'Sync', accessor: (r) => r.syncStatus, render: (r) => <SyncStatusLabel status={r.syncStatus} /> },
+  ];
+
+  return (
+    <PermissionGuard permission="sales.refund">
+      <div className="space-y-6">
+        <PageHeader
+          title={t('nav.refunds')}
+          subtitle="Registre des avoirs et remboursements liés aux factures d’origine (contrôle anti sur-remboursement)."
+        />
+        <DataTable data={refunds} columns={columns} rowKey={(r) => r.id} exportFileName="remboursements" />
+      </div>
+    </PermissionGuard>
+  );
+}
