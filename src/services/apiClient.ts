@@ -143,29 +143,57 @@ export const apiClient = {
 
   // === TENANT CONTEXT & READS ===
   async getOrganizations(): Promise<Organization[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<Organization[]>('/organizations/');
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<Organization>('global', 'organizations');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<Organization[]>('/organizations/');
+      void offlineDb.saveCache('global', 'organizations', items);
+      return items;
     }
     return getDemoDb().organizations;
   },
 
   async getBranches(organizationId: string): Promise<Branch[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<Branch[]>(`/branches/?organization=${encodeURIComponent(organizationId)}`);
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<Branch>(organizationId, 'branches');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<Branch[]>(`/branches/?organization=${encodeURIComponent(organizationId)}`);
+      void offlineDb.saveCache(organizationId, 'branches', items);
+      return items;
     }
     return getDemoDb().branches.filter((b) => b.organizationId === organizationId);
   },
 
   async getWarehouses(organizationId: string): Promise<Warehouse[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<Warehouse[]>(`/warehouses/?organization=${encodeURIComponent(organizationId)}`);
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<Warehouse>(organizationId, 'warehouses');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<Warehouse[]>(`/warehouses/?organization=${encodeURIComponent(organizationId)}`);
+      void offlineDb.saveCache(organizationId, 'warehouses', items);
+      return items;
     }
     return getDemoDb().warehouses.filter((w) => w.organizationId === organizationId);
   },
 
   async getRegisters(organizationId: string): Promise<CashRegister[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<CashRegister[]>(`/registers/?organization=${encodeURIComponent(organizationId)}`);
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<CashRegister>(organizationId, 'registers');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<CashRegister[]>(`/registers/?organization=${encodeURIComponent(organizationId)}`);
+      void offlineDb.saveCache(organizationId, 'registers', items);
+      return items;
     }
     return getDemoDb().registers.filter((r) => r.organizationId === organizationId);
   },
@@ -185,7 +213,12 @@ export const apiClient = {
   },
 
   async getProducts(organizationId: string): Promise<Product[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCachedProducts(organizationId);
+        if (cached.length > 0) return cached;
+      }
       const items = await djangoFetch<Product[]>(`/products/?organization=${encodeURIComponent(organizationId)}`);
       void offlineDb.cacheProducts(items);
       return items;
@@ -210,10 +243,17 @@ export const apiClient = {
   },
 
   async getStockBalances(organizationId: string, branchId?: string): Promise<StockBalance[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<StockBalance>(organizationId, 'stockBalances');
+        if (cached) return branchId ? cached.filter((s) => s.branchId === branchId) : cached;
+      }
       const q = new URLSearchParams({ organization: organizationId });
       if (branchId) q.set('branch', branchId);
-      return djangoFetch<StockBalance[]>(`/stock-balances/?${q.toString()}`);
+      const items = await djangoFetch<StockBalance[]>(`/stock-balances/?${q.toString()}`);
+      if (!branchId) void offlineDb.saveCache(organizationId, 'stockBalances', items);
+      return items;
     }
     return getDemoDb().stockBalances.filter(
       (s) => s.organizationId === organizationId && (!branchId || s.branchId === branchId)
@@ -230,8 +270,15 @@ export const apiClient = {
   },
 
   async getCustomers(organizationId: string): Promise<Customer[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<Customer[]>(`/customers/?organization=${encodeURIComponent(organizationId)}`);
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<Customer>(organizationId, 'customers');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<Customer[]>(`/customers/?organization=${encodeURIComponent(organizationId)}`);
+      void offlineDb.saveCache(organizationId, 'customers', items);
+      return items;
     }
     return getDemoDb().customers.filter((c) => c.organizationId === organizationId);
   },
@@ -244,10 +291,31 @@ export const apiClient = {
   },
 
   async getSales(organizationId: string): Promise<Sale[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<Sale[]>(`/sales/?organization=${encodeURIComponent(organizationId)}`);
-    }
+    const state = useAppStore.getState();
     const localSales = await offlineDb.getLocalSales(organizationId);
+    if (state.apiMode !== 'demo') {
+      let serverSales: Sale[] = [];
+      if (state.isOnline) {
+        serverSales = await djangoFetch<Sale[]>(`/sales/?organization=${encodeURIComponent(organizationId)}`);
+        void offlineDb.saveCache(organizationId, 'sales', serverSales);
+      } else {
+        serverSales = (await offlineDb.getCache<Sale>(organizationId, 'sales')) ?? [];
+      }
+      const mergedMap = new Map<string, Sale>();
+      const seenKeys = new Set<string>();
+      for (const s of serverSales) {
+        mergedMap.set(s.id, s);
+        if (s.idempotencyKey) seenKeys.add(s.idempotencyKey);
+      }
+      for (const s of localSales) {
+        if (!mergedMap.has(s.id) && (!s.idempotencyKey || !seenKeys.has(s.idempotencyKey))) {
+          mergedMap.set(s.id, s);
+        }
+      }
+      return Array.from(mergedMap.values()).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+    }
     const mergedMap = new Map<string, Sale>();
     for (const s of getDemoDb().sales.filter((x) => x.organizationId === organizationId)) {
       mergedMap.set(s.id, s);
@@ -261,8 +329,15 @@ export const apiClient = {
   },
 
   async getRefunds(organizationId: string): Promise<RefundRecord[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<RefundRecord[]>(`/refunds/?organization=${encodeURIComponent(organizationId)}`);
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<RefundRecord>(organizationId, 'refunds');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<RefundRecord[]>(`/refunds/?organization=${encodeURIComponent(organizationId)}`);
+      void offlineDb.saveCache(organizationId, 'refunds', items);
+      return items;
     }
     return getDemoDb().refunds
       .filter((r) => r.organizationId === organizationId)
@@ -270,15 +345,29 @@ export const apiClient = {
   },
 
   async getExchangeRates(organizationId: string): Promise<ExchangeRate[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<ExchangeRate[]>(`/exchange-rates/?organization=${encodeURIComponent(organizationId)}`);
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<ExchangeRate>(organizationId, 'exchangeRates');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<ExchangeRate[]>(`/exchange-rates/?organization=${encodeURIComponent(organizationId)}`);
+      void offlineDb.saveCache(organizationId, 'exchangeRates', items);
+      return items;
     }
     return getDemoDb().exchangeRates.filter((r) => r.organizationId === organizationId);
   },
 
   async getCashSessions(organizationId: string): Promise<CashSession[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<CashSession[]>(`/cash-sessions/?organization=${encodeURIComponent(organizationId)}`);
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<CashSession>(organizationId, 'cashSessions');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<CashSession[]>(`/cash-sessions/?organization=${encodeURIComponent(organizationId)}`);
+      void offlineDb.saveCache(organizationId, 'cashSessions', items);
+      return items;
     }
     return getDemoDb().cashSessions.filter((s) => s.organizationId === organizationId);
   },
@@ -342,8 +431,15 @@ export const apiClient = {
   },
 
   async getPromotions(organizationId: string): Promise<Promotion[]> {
-    if (useAppStore.getState().apiMode !== 'demo') {
-      return djangoFetch<Promotion[]>(`/promotions/?organization=${encodeURIComponent(organizationId)}`);
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      if (!state.isOnline) {
+        const cached = await offlineDb.getCache<Promotion>(organizationId, 'promotions');
+        if (cached) return cached;
+      }
+      const items = await djangoFetch<Promotion[]>(`/promotions/?organization=${encodeURIComponent(organizationId)}`);
+      void offlineDb.saveCache(organizationId, 'promotions', items);
+      return items;
     }
     return getDemoDb().promotions.filter((p) => p.organizationId === organizationId);
   },
@@ -388,21 +484,60 @@ export const apiClient = {
       });
     }
 
+    const useOfflineCache = state.apiMode !== 'demo';
+    const localSales = await offlineDb.getLocalSales(input.organizationId);
+    const cachedSales = useOfflineCache
+      ? (await offlineDb.getCache<Sale>(input.organizationId, 'sales')) ?? []
+      : getDemoDb().sales.filter((s) => s.organizationId === input.organizationId);
+
     // 1. Idempotency check
-    if (getDemoDb().processedIdempotencyKeys.has(input.idempotencyKey)) {
+    const existingLocal = localSales.find((s) => s.idempotencyKey === input.idempotencyKey);
+    if (existingLocal) return existingLocal;
+    if (!useOfflineCache && getDemoDb().processedIdempotencyKeys.has(input.idempotencyKey)) {
       const existing = getDemoDb().sales.find((s) => s.idempotencyKey === input.idempotencyKey);
       if (existing) return existing;
+    } else {
+      const existingCached = cachedSales.find((s) => s.idempotencyKey === input.idempotencyKey);
+      if (existingCached) return existingCached;
     }
 
     if (input.organizationId !== state.activeOrganizationId) {
       throw { code: 'TENANT_ERROR', message: 'Isolation multi-société violée.', status: 403 } satisfies ApiError;
     }
 
-    const org = getDemoDb().organizations.find((o) => o.id === input.organizationId);
-    const branch = getDemoDb().branches.find(
+    const orgList = useOfflineCache
+      ? (await offlineDb.getCache<Organization>('global', 'organizations')) ?? []
+      : getDemoDb().organizations;
+    const branchList = useOfflineCache
+      ? (await offlineDb.getCache<Branch>(input.organizationId, 'branches')) ?? []
+      : getDemoDb().branches;
+    const registerList = useOfflineCache
+      ? (await offlineDb.getCache<CashRegister>(input.organizationId, 'registers')) ?? []
+      : getDemoDb().registers;
+    const customerList = useOfflineCache
+      ? (await offlineDb.getCache<Customer>(input.organizationId, 'customers')) ?? []
+      : getDemoDb().customers;
+    const productList = useOfflineCache
+      ? await offlineDb.getCachedProducts(input.organizationId)
+      : getDemoDb().products;
+    const stockList = useOfflineCache
+      ? (await offlineDb.getCache<StockBalance>(input.organizationId, 'stockBalances')) ?? []
+      : getDemoDb().stockBalances;
+    const rateList = useOfflineCache
+      ? (await offlineDb.getCache<ExchangeRate>(input.organizationId, 'exchangeRates')) ?? []
+      : getDemoDb().exchangeRates;
+    const promoList = useOfflineCache
+      ? (await offlineDb.getCache<Promotion>(input.organizationId, 'promotions')) ?? []
+      : getDemoDb().promotions;
+    const cashSessionList = useOfflineCache
+      ? (await offlineDb.getCache<CashSession>(input.organizationId, 'cashSessions')) ?? []
+      : getDemoDb().cashSessions;
+
+    const org = orgList.find((o) => o.id === input.organizationId);
+    const branch = branchList.find(
       (b) => b.id === input.branchId && b.organizationId === input.organizationId
     );
-    const register = getDemoDb().registers.find(
+    const register = registerList.find(
       (r) =>
         r.id === input.registerId &&
         r.organizationId === input.organizationId &&
@@ -413,7 +548,7 @@ export const apiClient = {
     }
 
     const customer = input.customerId
-      ? getDemoDb().customers.find((c) => c.id === input.customerId && c.organizationId === org.id)
+      ? customerList.find((c) => c.id === input.customerId && c.organizationId === org.id)
       : undefined;
     if (input.customerId && !customer) {
       throw { code: 'TENANT_ERROR', message: 'Client introuvable dans cette société.', status: 403 } satisfies ApiError;
@@ -423,7 +558,7 @@ export const apiClient = {
       throw { code: 'EMPTY_CART', message: 'Le panier ne contient aucun article.', status: 400 } satisfies ApiError;
     }
 
-    const rates = getDemoDb().exchangeRates.filter((r) => r.organizationId === org.id);
+    const rates = rateList.filter((r) => r.organizationId === org.id);
     const txToBaseRate = findActiveRate(rates, input.currency, org.baseCurrency);
 
     // 2. Validate stock & prepare authoritative lines
@@ -442,18 +577,21 @@ export const apiClient = {
     }> = [];
 
     for (const line of input.items) {
-      const product = getDemoDb().products.find(
+      const product = productList.find(
         (p) => p.id === line.productId && p.organizationId === org.id
       );
       if (!product) {
         throw { code: 'PRODUCT_NOT_FOUND', message: 'Produit introuvable dans cette société.', status: 404 } satisfies ApiError;
+      }
+      if (!product.isActive) {
+        throw { code: 'PRODUCT_INACTIVE', message: `Le produit ${product.name} est archivé.`, status: 409 } satisfies ApiError;
       }
       if (!Number.isInteger(line.quantity) || line.quantity <= 0) {
         throw { code: 'INVALID_QTY', message: 'La quantité doit être un entier positif.', status: 400 } satisfies ApiError;
       }
 
       // Check branch stock across all warehouses belonging to this branch & organization
-      const branchRows = getDemoDb().stockBalances.filter(
+      const branchRows = stockList.filter(
         (s) => s.productId === product.id && s.branchId === branch.id && s.organizationId === org.id
       );
       const available = branchRows.reduce((sum, r) => sum + r.quantityAvailable, 0);
@@ -512,7 +650,7 @@ export const apiClient = {
 
     const promoObj =
       canDiscount && input.promoCode
-        ? getDemoDb().promotions.find(
+        ? promoList.find(
             (p) =>
               p.organizationId === org.id &&
               p.code.toUpperCase() === input.promoCode!.trim().toUpperCase()
@@ -617,6 +755,9 @@ export const apiClient = {
     // Commit customer credit balance only after full payment verification succeeds
     if (customer && compareMoney(pendingCustomerCreditDelta, '0') > 0) {
       customer.currentBalance = addMoney(customer.currentBalance, pendingCustomerCreditDelta);
+      if (useOfflineCache) {
+        await offlineDb.saveCache(org.id, 'customers', customerList);
+      }
     }
 
     const changeDue = subMoney(paidInTxCurrency, grandTotal);
@@ -624,7 +765,7 @@ export const apiClient = {
 
     const nowIso = new Date().toISOString();
     const saleId = createUuid();
-    const seqNum = getDemoDb().sales.length + 420;
+    const seqNum = cachedSales.length + localSales.length + 420;
     const receiptNumber = `FAC-${branch.code.split('-')[0]}-2026-${String(seqNum).padStart(4, '0')}`;
     const isOffline = !state.isOnline;
 
@@ -660,10 +801,10 @@ export const apiClient = {
 
     // 4. Atomic multi-warehouse branch stock deduction + immutable movement ledger
     for (const item of saleItems) {
-      const branchRows = getDemoDb().stockBalances.filter(
+      const branchRows = stockList.filter(
         (s) => s.productId === item.productId && s.branchId === branch.id && s.organizationId === org.id
       );
-      const product = getDemoDb().products.find((p) => p.id === item.productId)!;
+      const product = productList.find((p) => p.id === item.productId)!;
       let remaining = item.quantity;
       for (const stockRow of branchRows) {
         if (remaining <= 0) break;
@@ -673,30 +814,35 @@ export const apiClient = {
         stockRow.quantityAvailable -= deduct;
         stockRow.updatedAt = nowIso;
         remaining -= deduct;
-        getDemoDb().stockMovements.unshift({
-          id: createUuid(),
-          organizationId: org.id,
-          branchId: branch.id,
-          warehouseId: stockRow.warehouseId,
-          warehouseName: stockRow.warehouseName,
-          productId: product.id,
-          productName: product.name,
-          sku: product.sku,
-          movementType: 'SALE_OUT',
-          quantityDelta: -deduct,
-          balanceAfter: stockRow.quantityOnHand,
-          unitCost: product.costPrice,
-          currency: product.currency,
-          referenceType: 'SALE',
-          referenceCode: receiptNumber,
-          performedBy: state.currentUser.fullName,
-          createdAt: nowIso,
-        });
+        if (!useOfflineCache) {
+          getDemoDb().stockMovements.unshift({
+            id: createUuid(),
+            organizationId: org.id,
+            branchId: branch.id,
+            warehouseId: stockRow.warehouseId,
+            warehouseName: stockRow.warehouseName,
+            productId: product.id,
+            productName: product.name,
+            sku: product.sku,
+            movementType: 'SALE_OUT',
+            quantityDelta: -deduct,
+            balanceAfter: stockRow.quantityOnHand,
+            unitCost: product.costPrice,
+            currency: product.currency,
+            referenceType: 'SALE',
+            referenceCode: receiptNumber,
+            performedBy: state.currentUser.fullName,
+            createdAt: nowIso,
+          });
+        }
       }
+    }
+    if (useOfflineCache) {
+      await offlineDb.saveCache(org.id, 'stockBalances', stockList);
     }
 
     // 5. Update cash session expected balances
-    const openSession = getDemoDb().cashSessions.find(
+    const openSession = cashSessionList.find(
       (s) => s.registerId === register.id && s.organizationId === org.id && s.status === 'OPEN'
     );
     if (openSession) {
@@ -706,48 +852,59 @@ export const apiClient = {
             openSession.expectedBalances[p.currency] || '0.00',
             p.amount
           );
-          getDemoDb().cashMovements.unshift({
-            id: createUuid(),
-            organizationId: org.id,
-            branchId: branch.id,
-            sessionId: openSession.id,
-            registerName: openSession.registerName,
-            type: 'SALE_IN',
-            currency: p.currency,
-            amount: p.amount,
-            reason: `Vente ${receiptNumber} (${p.method})`,
-            performedBy: state.currentUser.fullName,
-            createdAt: nowIso,
-          });
+          if (!useOfflineCache) {
+            getDemoDb().cashMovements.unshift({
+              id: createUuid(),
+              organizationId: org.id,
+              branchId: branch.id,
+              sessionId: openSession.id,
+              registerName: openSession.registerName,
+              type: 'SALE_IN',
+              currency: p.currency,
+              amount: p.amount,
+              reason: `Vente ${receiptNumber} (${p.method})`,
+              performedBy: state.currentUser.fullName,
+              createdAt: nowIso,
+            });
+          }
         }
+      }
+      if (useOfflineCache) {
+        await offlineDb.saveCache(org.id, 'cashSessions', cashSessionList);
       }
     }
 
     // 6. Audit Log & Outbox Event
-    getDemoDb().processedIdempotencyKeys.add(input.idempotencyKey);
-    getDemoDb().sales.unshift(newSale);
+    if (!useOfflineCache) {
+      getDemoDb().processedIdempotencyKeys.add(input.idempotencyKey);
+      getDemoDb().sales.unshift(newSale);
+      getDemoDb().auditLogs.unshift({
+        id: createUuid(),
+        correlationId: `corr-${saleId.slice(0, 8)}`,
+        organizationId: org.id,
+        branchId: branch.id,
+        branchName: branch.name,
+        deviceId: register.deviceId || 'POS-WEB',
+        userId: state.currentUser.id,
+        userName: state.currentUser.fullName,
+        action: isOffline ? 'SALE_RECORDED_OFFLINE' : 'SALE_COMPLETED',
+        entity: 'Sale',
+        entityId: receiptNumber,
+        newState: `${grandTotal} ${input.currency}`,
+        createdAt: nowIso,
+      });
+    }
     await offlineDb.saveLocalSale(newSale);
 
-    getDemoDb().auditLogs.unshift({
-      id: createUuid(),
-      correlationId: `corr-${saleId.slice(0, 8)}`,
-      organizationId: org.id,
-      branchId: branch.id,
-      branchName: branch.name,
-      deviceId: register.deviceId || 'POS-WEB',
-      userId: state.currentUser.id,
-      userName: state.currentUser.fullName,
-      action: isOffline ? 'SALE_RECORDED_OFFLINE' : 'SALE_COMPLETED',
-      entity: 'Sale',
-      entityId: receiptNumber,
-      newState: `${grandTotal} ${input.currency}`,
-      createdAt: nowIso,
-    });
+    const existingOutbox = await offlineDb.getOutboxEvents(org.id);
+    const maxSeq = existingOutbox.reduce((max, e) => Math.max(max, e.sequenceNumber), 0);
+    const nextSeq = Math.max(maxSeq, getDemoDb().outboxSeq) + 1;
+    getDemoDb().outboxSeq = nextSeq;
 
     const outboxEvent: SyncOutboxEvent = {
       id: `out-${saleId}`,
       eventUuid: createUuid(),
-      sequenceNumber: ++getDemoDb().outboxSeq,
+      sequenceNumber: nextSeq,
       organizationId: org.id,
       branchId: branch.id,
       entityType: 'SALE',
@@ -757,10 +914,9 @@ export const apiClient = {
       status: isOffline ? 'WAITING_SYNC' : 'SYNCHRONIZED',
       retryCount: 0,
       payload: {
+        ...input,
         receiptNumber,
         grandTotal,
-        currency: input.currency,
-        idempotencyKey: input.idempotencyKey,
       },
       createdAt: nowIso,
       ...(isOffline ? {} : { lastAttemptAt: nowIso }),
@@ -912,8 +1068,16 @@ export const apiClient = {
       throw { code: 'INVALID_AMOUNT', message: 'Le montant du remboursement doit être strictement positif.', status: 400 } satisfies ApiError;
     }
 
+    const useOfflineCache = state.apiMode !== 'demo';
     const localSales = await offlineDb.getLocalSales(state.activeOrganizationId);
-    const demoSale = getDemoDb().sales.find((s) => s.id === params.saleId);
+    const cachedSales = useOfflineCache
+      ? (await offlineDb.getCache<Sale>(state.activeOrganizationId, 'sales')) ?? []
+      : getDemoDb().sales;
+    const refundList = useOfflineCache
+      ? (await offlineDb.getCache<RefundRecord>(state.activeOrganizationId, 'refunds')) ?? []
+      : getDemoDb().refunds;
+
+    const demoSale = cachedSales.find((s) => s.id === params.saleId);
     const localSale = localSales.find((s) => s.id === params.saleId);
     const sale = demoSale || localSale;
 
@@ -924,7 +1088,7 @@ export const apiClient = {
       throw { code: 'SALE_VOIDED', message: 'Impossible de rembourser une facture annulée.', status: 409 } satisfies ApiError;
     }
 
-    const alreadyRefunded = getDemoDb().refunds
+    const alreadyRefunded = refundList
       .filter((r) => r.saleId === sale.id)
       .reduce((acc, r) => addMoney(acc, r.refundAmount), '0.00');
     const remaining = subMoney(sale.grandTotal, alreadyRefunded);
@@ -943,7 +1107,7 @@ export const apiClient = {
 
     const refund: RefundRecord = {
       id: createUuid(),
-      refundNumber: `AVO-${sale.branchId.slice(3, 6).toUpperCase()}-2026-${String(getDemoDb().refunds.length + 20).padStart(4, '0')}`,
+      refundNumber: `AVO-${sale.branchId.slice(3, 6).toUpperCase()}-2026-${String(refundList.length + 20).padStart(4, '0')}`,
       saleId: sale.id,
       receiptNumber: sale.receiptNumber,
       organizationId: sale.organizationId,
@@ -957,35 +1121,46 @@ export const apiClient = {
       createdAt: nowIso,
     };
 
-    getDemoDb().refunds.unshift(refund);
     const newStatus: Sale['status'] =
       compareMoney(normalizedAmount, remaining) === 0 ? 'REFUNDED' : 'PARTIAL_REFUND';
-    if (demoSale) demoSale.status = newStatus;
+    if (!useOfflineCache) {
+      getDemoDb().refunds.unshift(refund);
+      if (demoSale) demoSale.status = newStatus;
+      getDemoDb().auditLogs.unshift({
+        id: createUuid(),
+        correlationId: `corr-ref-${refund.id.slice(0, 6)}`,
+        organizationId: sale.organizationId,
+        branchId: sale.branchId,
+        deviceId: 'POS-ADMIN',
+        userId: state.currentUser.id,
+        userName: state.currentUser.fullName,
+        action: 'REFUND_PROCESSED',
+        entity: 'Refund',
+        entityId: refund.refundNumber,
+        newState: `${refund.refundAmount} ${refund.currency}`,
+        reason: refund.reason,
+        createdAt: nowIso,
+      });
+    } else {
+      await offlineDb.saveCache(sale.organizationId, 'refunds', [refund, ...refundList]);
+      if (demoSale) {
+        demoSale.status = newStatus;
+        await offlineDb.saveCache(sale.organizationId, 'sales', cachedSales);
+      }
+    }
     if (localSale) {
       await offlineDb.saveLocalSale({ ...localSale, status: newStatus });
     }
 
-    getDemoDb().auditLogs.unshift({
-      id: createUuid(),
-      correlationId: `corr-ref-${refund.id.slice(0, 6)}`,
-      organizationId: sale.organizationId,
-      branchId: sale.branchId,
-      deviceId: 'POS-ADMIN',
-      userId: state.currentUser.id,
-      userName: state.currentUser.fullName,
-      action: 'REFUND_PROCESSED',
-      entity: 'Refund',
-      entityId: refund.refundNumber,
-      newState: `${refund.refundAmount} ${refund.currency}`,
-      reason: refund.reason,
-      createdAt: nowIso,
-    });
-
     if (isOffline) {
+      const existingOutbox = await offlineDb.getOutboxEvents(sale.organizationId);
+      const maxSeq = existingOutbox.reduce((max, e) => Math.max(max, e.sequenceNumber), 0);
+      const nextSeq = Math.max(maxSeq, getDemoDb().outboxSeq) + 1;
+      getDemoDb().outboxSeq = nextSeq;
       await offlineDb.enqueueOutboxEvent({
         id: `out-ref-${refund.id}`,
         eventUuid: createUuid(),
-        sequenceNumber: ++getDemoDb().outboxSeq,
+        sequenceNumber: nextSeq,
         organizationId: sale.organizationId,
         branchId: sale.branchId,
         entityType: 'REFUND',
@@ -994,7 +1169,12 @@ export const apiClient = {
         amountLabel: `${refund.refundAmount} ${refund.currency}`,
         status: 'WAITING_SYNC',
         retryCount: 0,
-        payload: { saleId: sale.id, refundAmount: refund.refundAmount, reason: refund.reason },
+        payload: {
+          saleId: sale.id,
+          amount: refund.refundAmount,
+          refundAmount: refund.refundAmount,
+          reason: refund.reason,
+        },
         createdAt: nowIso,
       });
       const pending = (await offlineDb.getOutboxEvents(sale.organizationId)).filter(
@@ -1293,7 +1473,7 @@ export const apiClient = {
     return session;
   },
 
-  async synchronizeOutbox(organizationId: string): Promise<{ syncedCount: number }> {
+  async synchronizeOutbox(organizationId: string): Promise<{ syncedCount: number; conflictCount: number }> {
     const state = useAppStore.getState();
     if (!state.isOnline) {
       throw {
@@ -1304,42 +1484,88 @@ export const apiClient = {
     }
 
     const events = await offlineDb.getOutboxEvents(organizationId);
-    const pending = events.filter(
-      (e) => e.status === 'WAITING_SYNC' || e.status === 'LOCALLY_RECORDED'
-    );
+    const pending = events
+      .filter((e) => e.status === 'WAITING_SYNC' || e.status === 'LOCALLY_RECORDED')
+      .sort((a, b) => a.sequenceNumber - b.sequenceNumber);
+
+    const nowIso = new Date().toISOString();
+    let serverResultsByKey = new Map<
+      string,
+      { status: string; errorCode?: string; errorMessage?: string }
+    >();
 
     if (state.apiMode !== 'demo' && pending.length > 0) {
-      await djangoFetch('/sync/push/', {
+      const pushResp = await djangoFetch<{
+        syncedCount: number;
+        conflictCount?: number;
+        results?: Array<{
+          id?: string;
+          eventUuid?: string;
+          status: string;
+          errorCode?: string;
+          errorMessage?: string;
+        }>;
+      }>('/sync/push/', {
         method: 'POST',
         body: JSON.stringify({ organizationId, events: pending }),
       });
+
+      for (const item of pushResp.results || []) {
+        if (item.eventUuid) serverResultsByKey.set(item.eventUuid, item);
+        if (item.id) serverResultsByKey.set(item.id, item);
+      }
     }
 
-    const nowIso = new Date().toISOString();
+    let syncedCount = 0;
+    let conflictCount = 0;
+
     for (const evt of pending) {
+      const result = serverResultsByKey.get(evt.eventUuid) || serverResultsByKey.get(evt.id);
+      if (result && result.status === 'CONFLICT') {
+        conflictCount += 1;
+        await offlineDb.updateOutboxEvent({
+          ...evt,
+          status: 'CONFLICT',
+          retryCount: evt.retryCount + 1,
+          errorMessage: result.errorMessage || result.errorCode || 'Conflit lors de la synchronisation serveur.',
+          lastAttemptAt: nowIso,
+        });
+        continue;
+      }
+
+      syncedCount += 1;
       await offlineDb.updateOutboxEvent({
         ...evt,
         status: 'SYNCHRONIZED',
+        errorMessage: undefined,
         lastAttemptAt: nowIso,
       });
+
       if (evt.entityType === 'SALE') {
-        const sale = getDemoDb().sales.find((s) => s.id === evt.entityId);
-        if (sale) sale.syncStatus = 'SYNCHRONIZED';
-        const localSales = await offlineDb.getLocalSales(organizationId);
-        const localMatch = localSales.find((s) => s.id === evt.entityId);
-        if (localMatch) {
-          await offlineDb.saveLocalSale({ ...localMatch, syncStatus: 'SYNCHRONIZED' });
+        if (state.apiMode === 'demo') {
+          const sale = getDemoDb().sales.find((s) => s.id === evt.entityId);
+          if (sale) sale.syncStatus = 'SYNCHRONIZED';
+          const localSales = await offlineDb.getLocalSales(organizationId);
+          const localMatch = localSales.find((s) => s.id === evt.entityId);
+          if (localMatch) {
+            await offlineDb.saveLocalSale({ ...localMatch, syncStatus: 'SYNCHRONIZED' });
+          }
+        } else {
+          await offlineDb.removeLocalSale(evt.entityId);
         }
       }
-      if (evt.entityType === 'REFUND') {
+      if (evt.entityType === 'REFUND' && state.apiMode === 'demo') {
         const refund = getDemoDb().refunds.find((r) => r.id === evt.entityId);
         if (refund) refund.syncStatus = 'SYNCHRONIZED';
       }
     }
 
-    state.setPendingOutboxCount(0);
+    const remainingPending = (await offlineDb.getOutboxEvents(organizationId)).filter(
+      (e) => e.status === 'WAITING_SYNC' || e.status === 'LOCALLY_RECORDED' || e.status === 'CONFLICT'
+    );
+    state.setPendingOutboxCount(remainingPending.length);
     state.setLastSyncAt(nowIso);
-    return { syncedCount: pending.length };
+    return { syncedCount, conflictCount };
   },
 
   async resolveConflict(conflictId: string, resolution: 'RESOLVED_CENTRAL' | 'RESOLVED_EDGE'): Promise<void> {
@@ -1864,6 +2090,99 @@ export const apiClient = {
       createdAt: new Date().toISOString(),
     });
     return promo;
+  },
+
+  async updatePromotion(input: {
+    organizationId: string;
+    promotionId: string;
+    code?: string;
+    name?: string;
+    type?: 'PERCENTAGE' | 'FIXED_AMOUNT';
+    value?: string;
+    minSubtotal?: string;
+    validFrom?: string;
+    validTo?: string;
+    isActive?: boolean;
+  }): Promise<Promotion> {
+    const state = useAppStore.getState();
+    if (state.apiMode !== 'demo') {
+      return djangoFetch<Promotion>(`/promotions/${encodeURIComponent(input.promotionId)}/`, {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      });
+    }
+    if (input.organizationId !== state.activeOrganizationId) {
+      throw { code: 'TENANT_ERROR', message: 'Isolation multi-société violée.', status: 403 } satisfies ApiError;
+    }
+    if (!state.hasPermission('pricing.manage')) {
+      throw { code: 'FORBIDDEN', message: 'Permission pricing.manage requise.', status: 403 } satisfies ApiError;
+    }
+    const target = getDemoDb().promotions.find(
+      (p) => p.id === input.promotionId && p.organizationId === input.organizationId
+    );
+    if (!target) {
+      throw { code: 'NOT_FOUND', message: 'Promotion introuvable.', status: 404 } satisfies ApiError;
+    }
+
+    const nextCode = input.code !== undefined ? input.code.trim().toUpperCase() : target.code;
+    const nextName = input.name !== undefined ? input.name.trim() : target.name;
+    const nextType = input.type ?? target.type;
+    const nextValue = input.value !== undefined ? input.value : target.value;
+    const nextFrom = input.validFrom ?? target.validFrom;
+    const nextTo = input.validTo ?? target.validTo;
+
+    if (!nextCode || !nextName || !isStrictFiniteNumeric(nextValue) || toDecimal(nextValue).lte(0)) {
+      throw { code: 'VALIDATION_ERROR', message: 'Code, libellé et valeur positive requis.', status: 400 } satisfies ApiError;
+    }
+    if (nextType === 'PERCENTAGE' && toDecimal(nextValue).gt(90)) {
+      throw { code: 'VALIDATION_ERROR', message: 'Une remise en pourcentage ne peut dépasser 90%.', status: 400 } satisfies ApiError;
+    }
+    if (nextTo < nextFrom) {
+      throw { code: 'VALIDATION_ERROR', message: 'La date de fin doit être postérieure à la date de début.', status: 400 } satisfies ApiError;
+    }
+    if (
+      getDemoDb().promotions.some(
+        (p) =>
+          p.id !== target.id &&
+          p.organizationId === input.organizationId &&
+          p.code.toLowerCase() === nextCode.toLowerCase()
+      )
+    ) {
+      throw { code: 'DUPLICATE_PROMO', message: `Le code promo "${nextCode}" existe déjà.`, status: 409 } satisfies ApiError;
+    }
+
+    const prevState = `${target.code} · ${target.value} · active=${target.isActive}`;
+    target.code = nextCode;
+    target.name = nextName;
+    target.type = nextType;
+    target.value = toDecimal(nextValue).toFixed(2);
+    if (input.minSubtotal !== undefined) {
+      target.minSubtotal = isStrictFiniteNumeric(input.minSubtotal)
+        ? toDecimal(input.minSubtotal).toFixed(2)
+        : '0.00';
+    }
+    target.validFrom = nextFrom;
+    target.validTo = nextTo;
+    if (input.isActive !== undefined) {
+      target.isActive = input.isActive;
+    }
+
+    getDemoDb().auditLogs.unshift({
+      id: createUuid(),
+      correlationId: `corr-prm-${target.id.slice(0, 6)}`,
+      organizationId: input.organizationId,
+      branchId: state.activeBranchId,
+      deviceId: 'BO-ADMIN',
+      userId: state.currentUser.id,
+      userName: state.currentUser.fullName,
+      action: 'PROMOTION_UPDATED',
+      entity: 'Promotion',
+      entityId: target.code,
+      previousState: prevState,
+      newState: `${target.code} · ${target.value} · active=${target.isActive}`,
+      createdAt: new Date().toISOString(),
+    });
+    return { ...target };
   },
 
   async createCustomer(input: {

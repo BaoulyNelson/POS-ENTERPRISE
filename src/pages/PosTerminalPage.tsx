@@ -47,6 +47,7 @@ import {
   subMoney,
   toDecimal,
 } from '@/src/utils/money';
+import { downloadSaleReceiptPdf } from '@/src/utils/receiptPdf';
 
 interface CartLine {
   productId: string;
@@ -507,34 +508,7 @@ export function PosTerminalPage() {
   };
 
   const handleDownloadReceipt = (sale: Sale) => {
-    const lines = [
-      `========================================`,
-      `${org?.name || 'POS ENTERPRISE'}`,
-      `${sale.branchName} · ${sale.registerName}`,
-      `Reçu: ${sale.receiptNumber}`,
-      `Date: ${formatDateTime(sale.createdAt, language)}`,
-      `Client: ${sale.customerName}`,
-      `Caissier: ${sale.cashierName}`,
-      `----------------------------------------`,
-      ...sale.items.map(
-        (i) => `${i.quantity}x ${i.name} (${i.unitPrice} ${sale.currency}) = ${i.lineTotal}`
-      ),
-      `----------------------------------------`,
-      `Sous-total: ${sale.subtotal} ${sale.currency}`,
-      `Remises:    -${sale.totalDiscount} ${sale.currency}`,
-      `Taxes:      ${sale.totalTax} ${sale.currency}`,
-      `TOTAL TTC:  ${sale.grandTotal} ${sale.currency}`,
-      `Payé:       ${sale.paidAmount} ${sale.currency}`,
-      `Monnaie:    ${sale.changeDue} ${sale.currency}`,
-      `========================================`,
-    ].join('\n');
-    const blob = new Blob([lines], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${sale.receiptNumber}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadSaleReceiptPdf(sale, org, language);
   };
 
   const quickTenderValues = txCurrency === 'HTG' ? ['500', '1000', '2500', '5000'] : ['20', '50', '100', '200'];
@@ -557,9 +531,9 @@ export function PosTerminalPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 xl:gap-5 items-start">
         {/* LEFT: Product Catalog & Search (7 cols) */}
-        <div className="xl:col-span-7 space-y-4">
+        <div className="lg:col-span-7 space-y-4 min-w-0">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -614,7 +588,7 @@ export function PosTerminalPage() {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5">
             {filteredProducts.map((product) => {
               const stock = getProductStock(product.id);
               const displayPrice = convertCurrency(
@@ -632,22 +606,23 @@ export function PosTerminalPage() {
                   type="button"
                   disabled={isOut}
                   onClick={() => addProductToCart(product)}
-                  className={`text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-3 transition-colors flex flex-col justify-between ${
+                  className={`min-w-0 w-full text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2.5 transition-colors flex flex-col justify-between ${
                     isOut
                       ? 'opacity-50 cursor-not-allowed'
                       : 'hover:border-blue-600 dark:hover:border-blue-500 active:scale-[0.99]'
                   }`}
                 >
-                  <div>
+                  <div className="min-w-0 w-full">
                     <ProductThumbnail
                       src={product.imageUrl}
                       alt={product.name}
                       sku={product.sku}
+                      size="pos"
                     />
-                    <div className="mt-2.5 text-[11px] font-mono text-slate-400 truncate">
+                    <div className="mt-2 text-[11px] font-mono text-slate-400 truncate">
                       {product.sku} · {product.barcode}
                     </div>
-                    <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5 line-clamp-2">
+                    <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5 line-clamp-2">
                       {product.name}
                     </div>
                   </div>
@@ -677,7 +652,7 @@ export function PosTerminalPage() {
         </div>
 
         {/* RIGHT: Active Shopping Cart & Checkout (5 cols) */}
-        <div className="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden xl:sticky xl:top-20">
+        <div className="lg:col-span-5 min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden lg:sticky lg:top-20">
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShoppingCart className="w-4 h-4 text-blue-600" />

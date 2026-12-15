@@ -10,7 +10,8 @@ from apps.core.models import AuditLog, Warehouse, gen_id
 from apps.core.money import convert_currency, fmt2, q2, to_decimal
 from apps.core.permissions import has_app_permission, require_permission
 from apps.core.tenancy import get_scoped_organization
-from apps.finance.models import AccountingEntry, AccountingEntryLine, ExchangeRate
+from apps.finance.models import ExchangeRate
+from apps.finance.services import PeriodClosedError, ensure_period_open, post_balanced_entry
 from apps.inventory.models import (
     InventoryCount,
     PurchaseOrder,
@@ -448,6 +449,10 @@ def supplier_payments(request, pk: str):
     method = request.data.get('method') or 'BANK_TRANSFER'
     rates = list(ExchangeRate.objects.filter(organization=org, is_active=True))
 
+    closed = ensure_period_open(org, timezone.now().date().isoformat())
+    if closed:
+        return Response({'code': 'PERIOD_CLOSED', 'detail': f'Période {closed.code} clôturée.'}, status=status.HTTP_409_CONFLICT)
+
     with transaction.atomic():
         sup = Supplier.objects.select_for_update().filter(id=pk, organization=org).first()
         if not sup:
@@ -473,6 +478,7 @@ def supplier_payments(request, pk: str):
         sup.save(update_fields=['current_balance'])
 
         seq = SupplierPayment.objects.filter(organization=org).count() + 101
+        pay_num = f"PAY-FRN-{seq:04d}-{gen_id('p')[-3:].upper()}"
         pay = SupplierPayment.objects.create(
             id=gen_id('spay'),
             organization=org,
@@ -480,7 +486,7 @@ def supplier_payments(request, pk: str):
             supplier_name=sup.name,
             invoice_id=inv.id if inv else None,
             invoice_number=inv.invoice_number if inv else None,
-            payment_number=f'PAY-FRN-{seq:04d}',
+            payment_number=pay_num,
             amount=q2(amt),
             currency=curr,
             method=method,
@@ -490,23 +496,23 @@ def supplier_payments(request, pk: str):
         )
 
         base_amt, _ = convert_currency(amt, curr, org.base_currency, rates)
-        now = timezone.now()
-        entry = AccountingEntry.objects.create(
-            id=gen_id('ae'),
-            entry_number=f'ECR-FRN-{now.year}-{seq:04d}',
-            organization=org,
-            journal_code='J-ACH',
-            reference=pay.payment_number,
-            description=f'Règlement fournisseur — {sup.name}',
-            currency=org.base_currency,
-            total_debit=base_amt,
-            total_credit=base_amt,
-            status='POSTED',
-            posted_at=now,
-            posted_by=request.user.full_name,
-        )
-        AccountingEntryLine.objects.create(entry=entry, account_code='4010', account_name='Fournisseurs & Comptes à payer', debit=base_amt, credit=Decimal('0.00'))
-        AccountingEntryLine.objects.create(entry=entry, account_code='5711', account_name=f'Trésorerie ({method})', debit=Decimal('0.00'), credit=base_amt)
+        cash_acc_code = '101100' if method in ('CASH', 'MONCASH', 'NATCASH') else '111100'
+        try:
+            post_balanced_entry(
+                org=org,
+                journal_code='J-ACH',
+                reference=pay.payment_number,
+                description=f'Règlement fournisseur — {sup.name}',
+                lines=[
+                    ('4010', 'Fournisseurs & Comptes à payer', base_amt, Decimal('0.00')),
+                    (cash_acc_code, f'Trésorerie ({method})', Decimal('0.00'), base_amt),
+                ],
+                posted_by=request.user.full_name,
+                currency=org.base_currency,
+                entry_prefix='ECR-FRN',
+            )
+        except PeriodClosedError as exc:
+            return Response({'code': 'PERIOD_CLOSED', 'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
 
     return Response(SupplierPaymentSerializer(pay).data, status=status.HTTP_201_CREATED)
 
@@ -554,7 +560,7 @@ def purchase_orders_collection(request):
     po_status = 'DRAFT' if data.get('saveAsDraft') else 'PENDING_APPROVAL'
     po = PurchaseOrder.objects.create(
         id=gen_id('po'),
-        po_number=f"BC-{timezone.now().strftime('%Y-%m%d%H%M')}",
+        po_number=f"BC-{timezone.now().strftime('%y%m%d%H%M%S')}-{gen_id('po')[-3:].upper()}",
         organization=org,
         branch_id=data.get('branchId') or (wh.branch_id if wh else ''),
         warehouse_id=wh.id if wh else str(data.get('warehouseId', '')),
@@ -896,7 +902,7 @@ def stock_transfers_collection(request):
                 resolved.append({'productId': prod.id, 'sku': prod.sku, 'productName': prod.name, 'quantity': qty})
                 total_units += qty
 
-            tr_num = f"TRF-{timezone.now().strftime('%Y-%m%d%H%M')}"
+            tr_num = f"TRF-{timezone.now().strftime('%y%m%d%H%M%S')}-{gen_id('t')[-3:].upper()}"
             tr = StockTransfer.objects.create(
                 id=gen_id('tr'),
                 transfer_number=tr_num,
@@ -942,7 +948,7 @@ def stock_transfers_collection(request):
 
     tr = StockTransfer.objects.create(
         id=gen_id('tr'),
-        transfer_number=f"TRF-{timezone.now().strftime('%Y-%m%d%H%M')}",
+        transfer_number=f"TRF-{timezone.now().strftime('%y%m%d%H%M%S')}-{gen_id('t')[-3:].upper()}",
         organization=org,
         from_warehouse_name=str(data.get('fromWarehouseName', '')),
         to_warehouse_name=str(data.get('toWarehouseName', '')),
@@ -1081,7 +1087,7 @@ def inventory_counts_collection(request):
     wh = Warehouse.objects.filter(name=request.data.get('warehouseName'), organization=org).first()
     cnt = InventoryCount.objects.create(
         id=gen_id('cnt'),
-        count_number=f"INV-{timezone.now().strftime('%Y-%m%d%H%M')}",
+        count_number=f"INV-{timezone.now().strftime('%y%m%d%H%M%S')}-{gen_id('c')[-3:].upper()}",
         organization=org,
         warehouse_id=wh.id if wh else '',
         warehouse_name=str(request.data.get('warehouseName', '')),

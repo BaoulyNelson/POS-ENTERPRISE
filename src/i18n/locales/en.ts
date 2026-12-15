@@ -204,7 +204,7 @@ export const en = {
     receiptTitle: 'Official Sales Receipt',
     receiptNumber: 'Receipt #',
     printReceipt: 'Print receipt',
-    downloadReceipt: 'Download TXT/PDF',
+    downloadReceipt: 'Download PDF',
     emailReceipt: 'Email receipt',
     newSale: 'New Sale',
     offlineWarning: 'Offline mode active: sale will be stored in IndexedDB and queued in Outbox.',

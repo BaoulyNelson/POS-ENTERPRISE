@@ -2,6 +2,14 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { HeldSale, Product, Sale, SyncOutboxEvent } from '@/src/types/domain';
 import { DEMO_OUTBOX_INITIAL } from '@/src/data/demoSeed';
 
+interface OperationalCacheEntry {
+  cacheKey: string;
+  organizationId: string;
+  entity: string;
+  data: unknown[];
+  updatedAt: string;
+}
+
 interface PosEnterpriseDB extends DBSchema {
   outbox: {
     key: string;
@@ -23,10 +31,15 @@ interface PosEnterpriseDB extends DBSchema {
     value: Product;
     indexes: { 'by-org': string };
   };
+  operationalCache: {
+    key: string;
+    value: OperationalCacheEntry;
+    indexes: { 'by-org': string };
+  };
 }
 
 const DB_NAME = 'pos_enterprise_offline_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<PosEnterpriseDB>> | null = null;
 
@@ -50,6 +63,10 @@ async function getDb(): Promise<IDBPDatabase<PosEnterpriseDB>> {
         if (!db.objectStoreNames.contains('cachedProducts')) {
           const prodStore = db.createObjectStore('cachedProducts', { keyPath: 'id' });
           prodStore.createIndex('by-org', 'organizationId');
+        }
+        if (!db.objectStoreNames.contains('operationalCache')) {
+          const cacheStore = db.createObjectStore('operationalCache', { keyPath: 'cacheKey' });
+          cacheStore.createIndex('by-org', 'organizationId');
         }
       },
     });
@@ -138,6 +155,15 @@ export const offlineDb = {
     }
   },
 
+  async removeLocalSale(id: string): Promise<void> {
+    try {
+      const db = await getDb();
+      await db.delete('localSales', id);
+    } catch {
+      // ignore
+    }
+  },
+
   async getLocalSales(organizationId: string): Promise<Sale[]> {
     try {
       const db = await getDb();
@@ -157,6 +183,40 @@ export const offlineDb = {
       await tx.done;
     } catch {
       // ignore
+    }
+  },
+
+  async getCachedProducts(organizationId: string): Promise<Product[]> {
+    try {
+      const db = await getDb();
+      return await db.getAllFromIndex('cachedProducts', 'by-org', organizationId);
+    } catch {
+      return [];
+    }
+  },
+
+  async saveCache<T>(organizationId: string, entity: string, data: T[]): Promise<void> {
+    try {
+      const db = await getDb();
+      await db.put('operationalCache', {
+        cacheKey: `${organizationId}:${entity}`,
+        organizationId,
+        entity,
+        data: data as unknown[],
+        updatedAt: new Date().toISOString(),
+      });
+    } catch {
+      // ignore
+    }
+  },
+
+  async getCache<T>(organizationId: string, entity: string): Promise<T[] | null> {
+    try {
+      const db = await getDb();
+      const entry = await db.get('operationalCache', `${organizationId}:${entity}`);
+      return entry ? (entry.data as T[]) : null;
+    } catch {
+      return null;
     }
   },
 };

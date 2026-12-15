@@ -2537,6 +2537,8 @@ export function PromotionsPage() {
   const queryClient = useQueryClient();
   const { activeOrganizationId, reportingCurrency, hasPermission } = useAppStore();
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingPromo, setEditingPromo] = useState<Promotion | null>(null);
+  const [confirmToggle, setConfirmToggle] = useState<Promotion | null>(null);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [type, setType] = useState<'PERCENTAGE' | 'FIXED_AMOUNT'>('PERCENTAGE');
@@ -2553,24 +2555,66 @@ export function PromotionsPage() {
   });
   if (isLoading) return <LoadingState />;
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingPromo(null);
+    setCode('');
+    setName('');
+    setType('PERCENTAGE');
+    setValue('10');
+    setMinSubtotal('0.00');
+    setValidFrom('2026-12-01');
+    setValidTo('2027-03-31');
+    setErr(null);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (promo: Promotion) => {
+    setEditingPromo(promo);
+    setCode(promo.code);
+    setName(promo.name);
+    setType(promo.type);
+    setValue(promo.value);
+    setMinSubtotal(promo.minSubtotal);
+    setValidFrom(promo.validFrom);
+    setValidTo(promo.validTo);
+    setErr(null);
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr(null);
     setSaving(true);
     try {
-      await apiClient.createPromotion({
-        organizationId: activeOrganizationId,
-        code,
-        name,
-        type,
-        value,
-        minSubtotal,
-        currency: reportingCurrency,
-        validFrom,
-        validTo,
-      });
+      if (editingPromo) {
+        await apiClient.updatePromotion({
+          organizationId: activeOrganizationId,
+          promotionId: editingPromo.id,
+          code,
+          name,
+          type,
+          value,
+          minSubtotal,
+          validFrom,
+          validTo,
+        });
+        notifySuccess('Promotion mise à jour', `${code} — ${name}`);
+      } else {
+        await apiClient.createPromotion({
+          organizationId: activeOrganizationId,
+          code,
+          name,
+          type,
+          value,
+          minSubtotal,
+          currency: reportingCurrency,
+          validFrom,
+          validTo,
+        });
+        notifySuccess('Promotion activée', `${code} — ${name}`);
+      }
       await queryClient.invalidateQueries({ queryKey: ['promotions', activeOrganizationId] });
-      notifySuccess('Promotion activée', `${code} — ${name}`);
+      setEditingPromo(null);
       setCode('');
       setName('');
       setModalOpen(false);
@@ -2581,12 +2625,76 @@ export function PromotionsPage() {
     }
   };
 
+  const handleToggleActive = async () => {
+    if (!confirmToggle) return;
+    try {
+      await apiClient.updatePromotion({
+        organizationId: activeOrganizationId,
+        promotionId: confirmToggle.id,
+        isActive: !confirmToggle.isActive,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['promotions', activeOrganizationId] });
+      notifySuccess(
+        confirmToggle.isActive ? 'Promotion archivée' : 'Promotion réactivée',
+        confirmToggle.code
+      );
+      setConfirmToggle(null);
+    } catch (error) {
+      notifyError((error as ApiError).message);
+      setConfirmToggle(null);
+    }
+  };
+
   const cols: DataTableColumn<Promotion>[] = [
     { key: 'code', header: 'Code Promo', accessor: (r) => r.code, render: (r) => <span className="font-mono font-bold text-blue-600">{r.code}</span> },
     { key: 'name', header: 'Campagne', accessor: (r) => r.name },
     { key: 'type', header: 'Type', accessor: (r) => r.type },
     { key: 'value', header: 'Valeur', align: 'right', accessor: (r) => Number(r.value), render: (r) => <span className="font-mono">{r.type === 'PERCENTAGE' ? `${r.value}%` : `${r.value} ${r.currency}`}</span> },
     { key: 'validTo', header: 'Validité', accessor: (r) => `${r.validFrom} → ${r.validTo}` },
+    {
+      key: 'isActive',
+      header: 'Statut',
+      accessor: (r) => (r.isActive ? 'Active' : 'Archivée'),
+      render: (r) => (
+        <StatusText
+          label={r.isActive ? 'Active' : 'Archivée'}
+          tone={r.isActive ? 'success' : 'neutral'}
+        />
+      ),
+    },
+    ...(hasPermission('pricing.manage')
+      ? [
+          {
+            key: 'actions',
+            header: 'Actions',
+            accessor: (r: Promotion) => r.code,
+            render: (r: Promotion) => (
+              <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => openEditModal(r)}
+                  title="Modifier la promotion"
+                  aria-label={`Modifier ${r.code}`}
+                  className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmToggle(r)}
+                  title={r.isActive ? 'Archiver' : 'Réactiver'}
+                  aria-label={`${r.isActive ? 'Archiver' : 'Réactiver'} ${r.code}`}
+                  className={`p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                    r.isActive ? 'text-amber-600' : 'text-emerald-600'
+                  }`}
+                >
+                  {r.isActive ? <Archive className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            ),
+          } satisfies DataTableColumn<Promotion>,
+        ]
+      : []),
   ];
   return (
     <div className="space-y-6">
@@ -2597,10 +2705,7 @@ export function PromotionsPage() {
           hasPermission('pricing.manage') ? (
             <button
               type="button"
-              onClick={() => {
-                setErr(null);
-                setModalOpen(true);
-              }}
+              onClick={openCreateModal}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-md transition-colors whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
@@ -2613,12 +2718,15 @@ export function PromotionsPage() {
 
       <ModalShell
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title="Créer un code promotionnel"
+        onClose={() => {
+          setModalOpen(false);
+          setEditingPromo(null);
+        }}
+        title={editingPromo ? `Modifier ${editingPromo.code}` : 'Créer un code promotionnel'}
         subtitle="Immédiatement utilisable dans la caisse POS sous réserve du montant minimum."
         maxWidth="max-w-lg"
       >
-        <form onSubmit={handleCreate} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4">
           {err && <div className="p-2.5 text-xs bg-red-50 text-red-700 border border-red-200 rounded">{err}</div>}
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -2640,7 +2748,7 @@ export function PromotionsPage() {
                 className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950"
               >
                 <option value="PERCENTAGE">Pourcentage (%)</option>
-                <option value="FIXED_AMOUNT">Montant fixe ({reportingCurrency})</option>
+                <option value="FIXED_AMOUNT">Montant fixe ({editingPromo?.currency || reportingCurrency})</option>
               </select>
             </div>
           </div>
@@ -2668,7 +2776,7 @@ export function PromotionsPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Sous-total minimum ({reportingCurrency})</label>
+              <label className="block text-xs font-medium mb-1">Sous-total minimum ({editingPromo?.currency || reportingCurrency})</label>
               <input
                 type="number"
                 step="0.01"
@@ -2701,15 +2809,32 @@ export function PromotionsPage() {
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs bg-slate-100 dark:bg-slate-800 rounded-md">
+            <button
+              type="button"
+              onClick={() => {
+                setModalOpen(false);
+                setEditingPromo(null);
+              }}
+              className="px-4 py-2 text-xs bg-slate-100 dark:bg-slate-800 rounded-md"
+            >
               {t('common.cancel')}
             </button>
             <button type="submit" disabled={saving} className="px-4 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-md disabled:opacity-60">
-              {saving ? 'Création…' : t('common.save')}
+              {saving ? 'Enregistrement…' : t('common.save')}
             </button>
           </div>
         </form>
       </ModalShell>
+
+      <ConfirmDialog
+        open={Boolean(confirmToggle)}
+        title={confirmToggle?.isActive ? 'Archiver la promotion' : 'Réactiver la promotion'}
+        message={`Confirmer ${confirmToggle?.isActive ? 'l’archivage' : 'la réactivation'} du code promotionnel « ${confirmToggle?.code} » ?`}
+        confirmLabel={confirmToggle?.isActive ? 'Archiver' : 'Réactiver'}
+        danger={confirmToggle?.isActive}
+        onConfirm={() => void handleToggleActive()}
+        onCancel={() => setConfirmToggle(null)}
+      />
     </div>
   );
 }

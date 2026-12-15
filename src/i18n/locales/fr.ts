@@ -204,7 +204,7 @@ export const fr = {
     receiptTitle: 'Reçu de vente officiel',
     receiptNumber: 'N° Reçu',
     printReceipt: 'Imprimer le reçu',
-    downloadReceipt: 'Télécharger TXT/PDF',
+    downloadReceipt: 'Télécharger PDF',
     emailReceipt: 'Envoyer par e-mail',
     newSale: 'Nouvelle vente',
     offlineWarning: 'Mode hors ligne actif : la vente sera enregistrée dans IndexedDB et placée dans la file Outbox.',

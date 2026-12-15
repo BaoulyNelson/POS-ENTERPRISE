@@ -204,7 +204,7 @@ export const ht = {
     receiptTitle: 'Resi lavant ofisyèl',
     receiptNumber: 'N° Resi',
     printReceipt: 'Enprime resi a',
-    downloadReceipt: 'Telechaje TXT/PDF',
+    downloadReceipt: 'Telechaje PDF',
     emailReceipt: 'Voye pa imèl',
     newSale: 'Nouvo vant',
     offlineWarning: 'Mòd san entènèt aktive : vant lan ap anrejistre nan IndexedDB epi l ap tann senkronizasyon.',

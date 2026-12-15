@@ -36,7 +36,7 @@ from apps.finance.models import AccountingAccount, ExchangeRate
 def list_organizations(request):
     if request.method == 'GET':
         if getattr(request.user, 'role_code', '') == 'SUPER_ADMIN':
-            qs = Organization.objects.filter(is_active=True)
+            qs = Organization.objects.all()
         else:
             qs = Organization.objects.filter(id=request.user.organization_id, is_active=True)
         return Response(OrganizationSerializer(qs, many=True).data)
@@ -162,22 +162,8 @@ def list_organizations(request):
                 updated_by=request.user.full_name,
                 is_active=True,
             )
-        for acc_code, acc_name, acc_cls in [
-            ('5711', 'Caisse Principale', 'ASSET'),
-            ('4110', 'Clients & Créances', 'ASSET'),
-            ('7010', 'Ventes de Marchandises', 'REVENUE'),
-            ('4457', 'Taxes Collectées', 'LIABILITY'),
-            ('6010', 'Achats & Frais Généraux', 'EXPENSE'),
-        ]:
-            AccountingAccount.objects.create(
-                id=gen_id('acc'),
-                organization=org,
-                code=acc_code,
-                name=acc_name,
-                account_class=acc_cls,
-                currency=base_currency,
-                balance=Decimal('0.00'),
-            )
+        from apps.finance.services import ensure_default_accounts
+        ensure_default_accounts(org)
         AuditLog.objects.create(
             id=gen_id('aud'),
             correlation_id=f'corr-org-{org.id[:8]}',
@@ -650,5 +636,5 @@ def mark_notification_read(request, pk: str):
 def mark_all_notifications_read(request):
     org = get_scoped_organization(request, request.data.get('organizationId'))
     updated = AppNotification.objects.filter(organization=org, read=False).update(read=True)
-    return Response({'markedCount': updated})
+    return Response({'updatedCount': updated})
 

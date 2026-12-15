@@ -453,7 +453,7 @@ export function ProductThumbnail({
   src?: string;
   alt: string;
   sku: string;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'pos' | 'lg';
 }) {
   const [failed, setFailed] = useState(false);
   const sizeClass =
@@ -461,6 +461,8 @@ export function ProductThumbnail({
       ? 'w-10 h-10'
       : size === 'lg'
       ? 'w-24 h-24'
+      : size === 'pos'
+      ? 'w-full h-24 sm:h-28'
       : 'w-full aspect-[4/3]';
 
   if (!src || failed) {

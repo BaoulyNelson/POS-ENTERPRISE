@@ -686,18 +686,121 @@ def promotions_collection(request):
         return Response(PromotionSerializer(Promotion.objects.filter(organization=org), many=True).data)
     if not has_app_permission(request.user, 'pricing.manage'):
         return Response({'code': 'FORBIDDEN', 'detail': 'Permission pricing.manage requise.'}, status=status.HTTP_403_FORBIDDEN)
-    org = get_scoped_organization(request, request.data.get('organizationId'))
+    data = request.data
+    org = get_scoped_organization(request, data.get('organizationId'))
+    code = str(data.get('code', '')).strip().upper()
+    name = str(data.get('name', '')).strip()
+    promo_type = str(data.get('type', 'PERCENTAGE')).strip().upper()
+    val = to_decimal(data.get('value', '0'))
+    min_sub = to_decimal(data.get('minSubtotal', '0'))
+    valid_from = str(data.get('validFrom') or '').strip()
+    valid_to = str(data.get('validTo') or '').strip()
+    if not code or not name or val <= 0 or min_sub < 0 or not valid_from or not valid_to:
+        return Response({'code': 'VALIDATION_ERROR', 'detail': 'Code, nom, valeur positive et dates requis.'}, status=status.HTTP_400_BAD_REQUEST)
+    if promo_type not in ('PERCENTAGE', 'FIXED_AMOUNT'):
+        return Response({'code': 'VALIDATION_ERROR', 'detail': 'Type de promotion invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+    if promo_type == 'PERCENTAGE' and val > Decimal('90'):
+        return Response({'code': 'VALIDATION_ERROR', 'detail': 'Une remise en pourcentage ne peut dépasser 90%.'}, status=status.HTTP_400_BAD_REQUEST)
+    if valid_to < valid_from:
+        return Response({'code': 'VALIDATION_ERROR', 'detail': 'La date de fin doit être postérieure à la date de début.'}, status=status.HTTP_400_BAD_REQUEST)
+    if Promotion.objects.filter(organization=org, code__iexact=code).exists():
+        return Response({'code': 'DUPLICATE_PROMO', 'detail': f'Le code promo "{code}" existe déjà.'}, status=status.HTTP_409_CONFLICT)
+
     promo = Promotion.objects.create(
         id=gen_id('prm'),
         organization=org,
-        code=str(request.data.get('code', '')).strip().upper(),
-        name=str(request.data.get('name', '')).strip(),
-        type=request.data.get('type', 'PERCENTAGE'),
-        value=fmt2(request.data.get('value', '0')),
-        min_subtotal=fmt2(request.data.get('minSubtotal', '0')),
-        currency=request.data.get('currency', org.base_currency),
-        valid_from=request.data['validFrom'],
-        valid_to=request.data['validTo'],
-        is_active=bool(request.data.get('isActive', True)),
+        code=code,
+        name=name,
+        type=promo_type,
+        value=fmt2(val),
+        min_subtotal=fmt2(min_sub),
+        currency=str(data.get('currency') or org.base_currency).strip().upper(),
+        valid_from=valid_from,
+        valid_to=valid_to,
+        is_active=bool(data.get('isActive', True)),
+    )
+    AuditLog.objects.create(
+        id=gen_id('aud'),
+        correlation_id=f'corr-prm-{promo.id[:8]}',
+        organization=org,
+        branch_id=request.headers.get('X-Branch-ID') or '',
+        device_id='BO-ADMIN',
+        user_id=request.user.id,
+        user_name=request.user.full_name,
+        action='PROMOTION_CREATED',
+        entity='Promotion',
+        entity_id=promo.code,
+        new_state=f'{promo.name} ({promo.value})',
     )
     return Response(PromotionSerializer(promo).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@permission_classes([require_permission('catalog.view')])
+def promotion_detail(request, pk: str):
+    org = get_scoped_organization(request)
+    promo = Promotion.objects.filter(id=pk, organization=org).first()
+    if not promo:
+        return Response({'code': 'NOT_FOUND', 'detail': 'Promotion introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'GET':
+        return Response(PromotionSerializer(promo).data)
+    if not has_app_permission(request.user, 'pricing.manage'):
+        return Response({'code': 'FORBIDDEN', 'detail': 'Permission pricing.manage requise.'}, status=status.HTTP_403_FORBIDDEN)
+
+    if request.method == 'DELETE':
+        promo.is_active = False
+        promo.save(update_fields=['is_active'])
+        return Response(PromotionSerializer(promo).data)
+
+    data = request.data
+    if 'code' in data:
+        next_code = str(data['code']).strip().upper()
+        if not next_code:
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Code promo requis.'}, status=status.HTTP_400_BAD_REQUEST)
+        if Promotion.objects.filter(organization=org, code__iexact=next_code).exclude(id=promo.id).exists():
+            return Response({'code': 'DUPLICATE_PROMO', 'detail': f'Le code promo "{next_code}" existe déjà.'}, status=status.HTTP_409_CONFLICT)
+        promo.code = next_code
+    if 'name' in data:
+        next_name = str(data['name']).strip()
+        if not next_name:
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Nom de campagne requis.'}, status=status.HTTP_400_BAD_REQUEST)
+        promo.name = next_name
+    if 'type' in data:
+        p_type = str(data['type']).strip().upper()
+        if p_type not in ('PERCENTAGE', 'FIXED_AMOUNT'):
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Type invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+        promo.type = p_type
+    if 'value' in data:
+        val = to_decimal(data['value'])
+        if val <= 0 or (promo.type == 'PERCENTAGE' and val > Decimal('90')):
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Valeur de promotion invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+        promo.value = fmt2(val)
+    if 'minSubtotal' in data:
+        ms = to_decimal(data['minSubtotal'])
+        if ms < 0:
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Sous-total minimum invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+        promo.min_subtotal = fmt2(ms)
+    if 'validFrom' in data:
+        promo.valid_from = str(data['validFrom']).strip()
+    if 'validTo' in data:
+        promo.valid_to = str(data['validTo']).strip()
+    if str(promo.valid_to) < str(promo.valid_from):
+        return Response({'code': 'VALIDATION_ERROR', 'detail': 'La date de fin doit être postérieure à la date de début.'}, status=status.HTTP_400_BAD_REQUEST)
+    if 'isActive' in data:
+        promo.is_active = bool(data['isActive'])
+    promo.save()
+    AuditLog.objects.create(
+        id=gen_id('aud'),
+        correlation_id=f'corr-prm-{promo.id[:8]}',
+        organization=org,
+        branch_id=request.headers.get('X-Branch-ID') or '',
+        device_id='BO-ADMIN',
+        user_id=request.user.id,
+        user_name=request.user.full_name,
+        action='PROMOTION_UPDATED',
+        entity='Promotion',
+        entity_id=promo.code,
+        new_state=f'{promo.name} · active={promo.is_active}',
+    )
+    return Response(PromotionSerializer(promo).data)
+

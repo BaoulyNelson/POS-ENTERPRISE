@@ -14,7 +14,8 @@ from apps.core.models import (
     Warehouse,
 )
 from apps.core.permissions import ROLE_PERMISSION_MAP
-from apps.finance.models import AccountingAccount, CashSession, ExchangeRate
+from apps.finance.models import AccountingAccount, AccountingPeriod, CashSession, ExchangeRate, PaymentMethodConfig
+from apps.finance.services import ensure_default_accounts
 from apps.inventory.models import StockBalance, Supplier
 from apps.sales.models import Customer
 from apps.sync_engine.models import SyncConflict
@@ -241,6 +242,34 @@ class Command(BaseCommand):
                 id='acc-401',
                 defaults={'organization': org1, 'code': '401000', 'name': 'Ventes de Marchandises', 'account_class': 'REVENUE', 'currency': 'HTG', 'balance': '0.00'},
             )
+            ensure_default_accounts(org1)
+            ensure_default_accounts(org2)
+
+            for p_org, p_prefix in [(org1, 'car'), (org2, 'sol')]:
+                AccountingPeriod.objects.update_or_create(
+                    organization=p_org,
+                    code='2026-11',
+                    defaults={
+                        'id': f'per-{p_prefix}-2026-11',
+                        'name': 'Novembre 2026 (Clôturé)',
+                        'start_date': '2026-11-01',
+                        'end_date': '2026-11-30',
+                        'status': 'CLOSED',
+                        'closed_by': 'Jean-Marc Laurent',
+                        'closed_at': now,
+                    },
+                )
+                AccountingPeriod.objects.update_or_create(
+                    organization=p_org,
+                    code='2026-12',
+                    defaults={
+                        'id': f'per-{p_prefix}-2026-12',
+                        'name': 'Décembre 2026 (Ouvert)',
+                        'start_date': '2026-12-01',
+                        'end_date': '2026-12-31',
+                        'status': 'OPEN',
+                    },
+                )
 
             SyncConflict.objects.update_or_create(
                 id='conf-01',

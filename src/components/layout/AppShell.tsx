@@ -408,9 +408,9 @@ export function AppShell() {
   };
 
   const renderSidebarContent = (isMobile = false) => (
-    <div className="flex flex-col h-full bg-[#0F172A] text-slate-200 select-none">
+    <div className="flex flex-col h-full bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 select-none">
       {/* Brand Lockup */}
-      <div className="h-14 px-4 flex items-center justify-between border-b border-slate-800/90 shrink-0">
+      <div className="h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 shrink-0">
         <button
           type="button"
           onClick={() => {
@@ -423,7 +423,7 @@ export function AppShell() {
             PE
           </div>
           {(!sidebarCollapsed || isMobile) && (
-            <span className="font-display font-bold text-sm tracking-tight text-white whitespace-nowrap truncate">
+            <span className="font-display font-bold text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
               {t('common.appName')}
             </span>
           )}
@@ -432,7 +432,7 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            className="p-1.5 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             aria-label="Réduire ou agrandir la barre latérale"
           >
             {sidebarCollapsed ? (
@@ -446,7 +446,7 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="p-1.5 rounded-md text-slate-400 hover:text-white"
+            className="p-1.5 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
             aria-label="Fermer le menu"
           >
             <X className="w-5 h-5" />
@@ -473,7 +473,7 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={() => toggleSection(section.id)}
-                  className="w-full flex items-center justify-between px-2.5 mb-1 text-[11px] font-semibold tracking-wide text-slate-400 hover:text-slate-200 transition-colors"
+                  className="w-full flex items-center justify-between px-2.5 mb-1 text-[11px] font-semibold tracking-wide text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
                 >
                   <span className="truncate">{t(section.titleKey)}</span>
                   <ChevronDown
@@ -500,7 +500,7 @@ export function AppShell() {
                           `flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-medium transition-colors whitespace-nowrap ${
                             isActive
                               ? 'bg-blue-600 text-white'
-                              : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/80'
                           }`
                         }
                       >
@@ -520,12 +520,12 @@ export function AppShell() {
 
       {/* Bottom Data Source Indicator */}
       {(!sidebarCollapsed || isMobile) && (
-        <div className="p-3 border-t border-slate-800/90 text-[11px] text-slate-400 space-y-2">
+        <div className="p-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 space-y-2">
           <div>
-            <div className="font-medium text-slate-300 truncate">
+            <div className="font-medium text-slate-700 dark:text-slate-300 truncate">
               {apiMode === 'demo' ? t('common.demoDatasetBanner') : t('common.djangoApiLabel')}
             </div>
-            <div className="mt-0.5 font-mono text-slate-500 truncate">
+            <div className="mt-0.5 font-mono text-slate-500 dark:text-slate-400 truncate">
               {activeOrg?.code} · {activeOrg?.baseCurrency}
             </div>
           </div>
@@ -536,7 +536,7 @@ export function AppShell() {
                 setMobileMenuOpen(false);
                 setLogoutConfirmOpen(true);
               }}
-              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-xs font-medium text-red-400 hover:bg-slate-800 transition-colors"
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-slate-800 transition-colors"
             >
               <LogOut className="w-4 h-4" />
               {t('auth.logout')}
@@ -551,7 +551,7 @@ export function AppShell() {
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden md:block shrink-0 border-r border-slate-800 transition-all duration-150 no-print ${
+        className={`hidden md:block shrink-0 border-r border-slate-200 dark:border-slate-800 transition-all duration-150 no-print ${
           sidebarCollapsed ? 'w-16' : 'w-64'
         }`}
       >
@@ -575,16 +575,11 @@ export function AppShell() {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Enterprise Header */}
         <header className="sticky top-0 z-30 h-14 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 flex items-center justify-between gap-4 no-print">
-          {/* Left: Mobile Trigger + Breadcrumb + Company/Branch Selectors */}
+          {/* Left: Page Title (mobile) + Breadcrumb + Company/Branch Selectors */}
           <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-2 rounded-md text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label="Ouvrir le menu"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
+            <span className="sm:hidden font-display font-bold text-sm text-slate-900 dark:text-slate-100 truncate">
+              {activeNavItem ? t(activeNavItem.labelKey) : t('common.appName')}
+            </span>
 
             <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
               <span className="font-medium text-slate-700 dark:text-slate-300 truncate max-w-[140px]">

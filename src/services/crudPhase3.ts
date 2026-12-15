@@ -553,7 +553,7 @@ export const crudPhase3 = {
   async getPaymentRecords(organizationId: string): Promise<PaymentRecord[]> {
     const state = useAppStore.getState();
     if (state.apiMode !== 'demo') {
-      return djangoFetch<PaymentRecord[]>('/payment-records/');
+      return djangoFetch<PaymentRecord[]>(`/payment-records/?organization=${encodeURIComponent(organizationId)}`);
     }
 
     const db = getDemoDb();
@@ -751,7 +751,7 @@ export const crudPhase3 = {
   async getPaymentMethodConfigs(organizationId: string): Promise<PaymentMethodConfig[]> {
     const state = useAppStore.getState();
     if (state.apiMode !== 'demo') {
-      return djangoFetch<PaymentMethodConfig[]>('/payment-methods/');
+      return djangoFetch<PaymentMethodConfig[]>(`/payment-methods/?organization=${encodeURIComponent(organizationId)}`);
     }
     return ensurePaymentMethodConfigsForOrg(organizationId).map((c) => ({ ...c }));
   },

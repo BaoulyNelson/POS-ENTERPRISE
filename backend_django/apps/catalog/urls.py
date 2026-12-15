@@ -16,4 +16,5 @@ urlpatterns = [
     path('brands/<str:pk>/', views.brand_detail, name='brand-detail'),
     path('price-lists/', views.list_price_lists, name='price-lists-list'),
     path('promotions/', views.promotions_collection, name='promotions-collection'),
+    path('promotions/<str:pk>/', views.promotion_detail, name='promotion-detail'),
 ]

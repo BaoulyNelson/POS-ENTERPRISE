@@ -30,8 +30,12 @@ class UserManager(BaseUserManager):
         return self.create_user(email, password, **extra_fields)
 
 
+def default_user_id() -> str:
+    return gen_id('usr')
+
+
 class User(AbstractBaseUser, PermissionsMixin):
-    id = models.CharField(max_length=64, primary_key=True, default=lambda: gen_id('usr'))
+    id = models.CharField(max_length=64, primary_key=True, default=default_user_id)
     organization = models.ForeignKey(
         Organization,
         on_delete=models.CASCADE,

@@ -467,7 +467,7 @@ def expenses_collection(request):
         organization=org,
         branch_id=data.get('branchId', ''),
         branch_name=data.get('branchName', ''),
-        reference=f"DEP-{timezone.now().strftime('%Y%m%d%H%M%S')}",
+        reference=f"DEP-{timezone.now().strftime('%y%m%d%H%M%S')}-{gen_id('d')[-4:].upper()}",
         category=str(data.get('category', 'Exploitation')).strip(),
         description=desc,
         supplier_name=str(data.get('supplierName') or '').strip() or None,
@@ -588,6 +588,9 @@ def transition_expense(request, pk: str):
         elif action == 'PAY':
             if exp.status != 'APPROVED':
                 return Response({'code': 'INVALID_TRANSITION', 'detail': 'La dépense doit être approuvée avant paiement.'}, status=status.HTTP_409_CONFLICT)
+            closed = _ensure_period_open(org, timezone.now().date().isoformat())
+            if closed:
+                return Response({'code': 'PERIOD_CLOSED', 'detail': f'Période {closed.code} clôturée.'}, status=status.HTTP_409_CONFLICT)
             session_id = data.get('sessionId')
             if session_id:
                 session = CashSession.objects.select_for_update().filter(id=session_id, organization=org, status='OPEN').first()
@@ -624,7 +627,7 @@ def transition_expense(request, pk: str):
                 _apply_account_line_balance(cash_acc, Decimal('0'), entry_amt)
             entry = AccountingEntry.objects.create(
                 id=gen_id('ae'),
-                entry_number=f"ECR-DEP-{timezone.now().strftime('%y%m%d%H%M')}",
+                entry_number=f"ECR-DEP-{timezone.now().strftime('%y%m%d%H%M%S')}-{gen_id('e')[-4:].upper()}",
                 organization=org,
                 journal_code='J-ACH',
                 reference=exp.reference,
@@ -776,7 +779,7 @@ def accounting_entries_collection(request):
 
         entry = AccountingEntry.objects.create(
             id=gen_id('ae'),
-            entry_number=f"ECR-{journal_code.replace('J-', '')[:3]}-{now.strftime('%y%m%d%H%M')}",
+            entry_number=f"ECR-{journal_code.replace('J-', '')[:3]}-{now.strftime('%y%m%d%H%M%S')}-{gen_id('e')[-4:].upper()}",
             organization=org,
             journal_code=journal_code,
             reference=reference,
@@ -851,7 +854,7 @@ def transition_accounting_entry(request, pk: str):
             entry.save(update_fields=['status'])
             counter = AccountingEntry.objects.create(
                 id=gen_id('ae'),
-                entry_number=f"ECR-REV-{now.strftime('%y%m%d%H%M')}",
+                entry_number=f"ECR-REV-{now.strftime('%y%m%d%H%M%S')}-{gen_id('e')[-4:].upper()}",
                 organization=org,
                 journal_code=entry.journal_code,
                 reference=f'EXT-{entry.entry_number}',

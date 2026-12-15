@@ -221,6 +221,13 @@ def update_user(request, pk: str):
         return Response({'code': 'NOT_FOUND', 'detail': 'Utilisateur introuvable.'}, status=status.HTTP_404_NOT_FOUND)
 
     data = request.data
+    caller_role = getattr(request.user, 'role_code', '')
+    if target.role_code == 'SUPER_ADMIN' and caller_role != 'SUPER_ADMIN':
+        return Response(
+            {'code': 'FORBIDDEN', 'detail': 'Seul un Super Administrateur peut modifier un compte Super Administrateur.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     if 'isActive' in data:
         next_active = bool(data.get('isActive'))
         if not next_active and target.id == request.user.id:
@@ -248,13 +255,23 @@ def update_user(request, pk: str):
 
     if 'roleCode' in data:
         role_code = str(data.get('roleCode', '')).strip().upper()
-        if role_code == 'SUPER_ADMIN' and getattr(request.user, 'role_code', '') != 'SUPER_ADMIN':
+        if target.id == request.user.id and role_code != target.role_code and caller_role != 'SUPER_ADMIN':
+            return Response(
+                {'code': 'SELF_ESCALATION_FORBIDDEN', 'detail': 'Vous ne pouvez pas modifier votre propre rôle.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if role_code == 'SUPER_ADMIN' and caller_role != 'SUPER_ADMIN':
             return Response(
                 {'code': 'FORBIDDEN', 'detail': 'Élévation vers Super Administrateur refusée.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
         custom_role = RoleDefinition.objects.filter(organization=org, code__iexact=role_code, is_active=True).first()
         if custom_role:
+            if caller_role != 'SUPER_ADMIN' and 'settings.manage' in (custom_role.permissions or []):
+                return Response(
+                    {'code': 'FORBIDDEN', 'detail': 'Attribution de privilèges système refusée.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
             target.role_code = custom_role.code
             target.role_name = custom_role.name
             target.permissions = list(custom_role.permissions)

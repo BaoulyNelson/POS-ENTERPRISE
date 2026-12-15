@@ -204,7 +204,7 @@ export const es = {
     receiptTitle: 'Recibo oficial de venta',
     receiptNumber: 'N.º Recibo',
     printReceipt: 'Imprimir recibo',
-    downloadReceipt: 'Descargar TXT/PDF',
+    downloadReceipt: 'Descargar PDF',
     emailReceipt: 'Enviar por correo',
     newSale: 'Nueva venta',
     offlineWarning: 'Modo sin conexión activo: la venta se guardará en IndexedDB y en la cola Outbox.',

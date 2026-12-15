@@ -27,6 +27,7 @@ import {
   subMoney,
   toDecimal,
 } from '../src/utils/money';
+import { buildSaleReceiptPdf } from '../src/utils/receiptPdf';
 
 let passed = 0;
 
@@ -639,6 +640,24 @@ async function main() {
       validTo: '2027-01-31',
     });
     assert.equal(promo.code, 'TEST20');
+
+    const editedPromo = await apiClient.updatePromotion({
+      organizationId: 'org-caraibe',
+      promotionId: promo.id,
+      name: 'Promo Test 25%',
+      value: '25',
+      isActive: false,
+    });
+    assert.equal(editedPromo.name, 'Promo Test 25%');
+    assert.equal(editedPromo.value, '25.00');
+    assert.equal(editedPromo.isActive, false);
+
+    const reactivatedPromo = await apiClient.updatePromotion({
+      organizationId: 'org-caraibe',
+      promotionId: promo.id,
+      isActive: true,
+    });
+    assert.equal(reactivatedPromo.isActive, true);
 
     const cust = await apiClient.createCustomer({
       organizationId: 'org-caraibe',
@@ -1348,6 +1367,19 @@ async function main() {
     assert.equal(savedPrefs.emailDigest, true);
     const reloadedPrefs = await apiClient.getNotificationPreferences('org-caraibe');
     assert.equal(reloadedPrefs.emailDigest, true);
+  });
+
+  await runTest('7.7 Receipt PDF generator emits valid PDF bytes for POS & Sales receipts', async () => {
+    const sampleSale = DEMO_SALES[0];
+    const sampleOrg = DEMO_ORGANIZATIONS.find((o) => o.id === sampleSale.organizationId)!;
+    const doc = buildSaleReceiptPdf(sampleSale, sampleOrg, 'fr');
+    const pdfArrayBuffer = doc.output('arraybuffer');
+    const pdfBytes = new Uint8Array(pdfArrayBuffer);
+    const header = String.fromCharCode(...pdfBytes.slice(0, 5));
+    assert.equal(header, '%PDF-');
+    assert.ok(pdfBytes.length > 800, `Expected non-trivial PDF size, got ${pdfBytes.length}`);
+    const pdfText = new TextDecoder('latin1').decode(pdfBytes);
+    assert.ok(pdfText.includes(sampleSale.receiptNumber), 'PDF must contain receiptNumber');
   });
 
   console.log(`\nExecuted ${passed} audit tests (${process.exitCode ? 'FAILURES DETECTED' : 'ALL PASSED'}).`);

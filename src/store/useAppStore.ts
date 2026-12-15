@@ -98,36 +98,112 @@ function isValidHttpUrl(url: string): boolean {
   }
 }
 
+const SESSION_STORAGE_KEY = 'pos_enterprise_session_v1';
+
+interface PersistedSessionSlice {
+  isAuthenticated?: boolean;
+  currentUser?: User;
+  activeOrganizationId?: string;
+  activeBranchId?: string;
+  activeRegisterId?: string;
+  reportingCurrency?: CurrencyCode;
+  apiMode?: ApiMode;
+  djangoApiUrl?: string;
+  edgeApiUrl?: string;
+  authToken?: string | null;
+  simulatedOffline?: boolean;
+  lastSyncAt?: string | null;
+}
+
+function loadPersistedSession(): PersistedSessionSlice {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as PersistedSessionSlice;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePersistedSession(state: AppState): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const payload: PersistedSessionSlice = {
+      isAuthenticated: state.isAuthenticated,
+      currentUser: state.currentUser,
+      activeOrganizationId: state.activeOrganizationId,
+      activeBranchId: state.activeBranchId,
+      activeRegisterId: state.activeRegisterId,
+      reportingCurrency: state.reportingCurrency,
+      apiMode: state.apiMode,
+      djangoApiUrl: state.djangoApiUrl,
+      edgeApiUrl: state.edgeApiUrl,
+      authToken: state.authToken,
+      simulatedOffline: state.simulatedOffline,
+      lastSyncAt: state.lastSyncAt,
+    };
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const persisted = loadPersistedSession();
+const initialSimOffline = Boolean(persisted.simulatedOffline);
+const initialBrowserOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
 export const useAppStore = create<AppState>((set, get) => ({
-  isAuthenticated: true, // Opens directly into operational workspace; logout leads to full Login screen
-  currentUser: DEMO_USERS[0],
-  activeOrganizationId: DEMO_ORGANIZATIONS[0].id,
-  activeBranchId: DEMO_BRANCHES[0].id,
-  activeRegisterId: DEMO_REGISTERS[0].id,
-  reportingCurrency: DEMO_ORGANIZATIONS[0].baseCurrency,
+  isAuthenticated: persisted.isAuthenticated ?? true, // Opens directly into operational workspace; logout leads to full Login screen
+  currentUser: persisted.currentUser ?? DEMO_USERS[0],
+  activeOrganizationId: persisted.activeOrganizationId ?? DEMO_ORGANIZATIONS[0].id,
+  activeBranchId: persisted.activeBranchId ?? DEMO_BRANCHES[0].id,
+  activeRegisterId: persisted.activeRegisterId ?? DEMO_REGISTERS[0].id,
+  reportingCurrency: persisted.reportingCurrency ?? DEMO_ORGANIZATIONS[0].baseCurrency,
   language: getInitialLang(),
   theme: getInitialTheme(),
   sidebarCollapsed: false,
   mobileMenuOpen: false,
 
-  apiMode: (import.meta.env?.VITE_API_MODE as ApiMode) || 'demo',
-  djangoApiUrl: import.meta.env?.VITE_DJANGO_API_URL || 'https://api.pos-enterprise.local/api/v1',
-  edgeApiUrl: import.meta.env?.VITE_EDGE_API_URL || 'http://localhost:8080/api/v1',
-  authToken: null,
-  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  apiMode: persisted.apiMode ?? ((import.meta.env?.VITE_API_MODE as ApiMode) || 'demo'),
+  djangoApiUrl:
+    persisted.djangoApiUrl && isValidHttpUrl(persisted.djangoApiUrl)
+      ? persisted.djangoApiUrl
+      : import.meta.env?.VITE_DJANGO_API_URL || 'https://api.pos-enterprise.local/api/v1',
+  edgeApiUrl:
+    persisted.edgeApiUrl && isValidHttpUrl(persisted.edgeApiUrl)
+      ? persisted.edgeApiUrl
+      : import.meta.env?.VITE_EDGE_API_URL || 'http://localhost:8080/api/v1',
+  authToken: persisted.authToken !== undefined ? persisted.authToken : null,
+  isOnline: !initialSimOffline && initialBrowserOnline,
   edgeConnected: true,
-  simulatedOffline: false,
+  simulatedOffline: initialSimOffline,
   pendingOutboxCount: 1,
-  lastSyncAt: '2026-12-14T15:58:00Z',
+  lastSyncAt: persisted.lastSyncAt !== undefined ? persisted.lastSyncAt : '2026-12-14T15:58:00Z',
 
   login: (user, token = null) =>
-    set((state) => ({
-      isAuthenticated: true,
-      currentUser: user || state.currentUser,
-      authToken: token,
-    })),
+    set((state) => {
+      const next = {
+        ...state,
+        isAuthenticated: true,
+        currentUser: user || state.currentUser,
+        authToken: token,
+      };
+      savePersistedSession(next);
+      return {
+        isAuthenticated: next.isAuthenticated,
+        currentUser: next.currentUser,
+        authToken: next.authToken,
+      };
+    }),
 
-  logout: () => set({ isAuthenticated: false, authToken: null }),
+  logout: () =>
+    set((state) => {
+      const next = { ...state, isAuthenticated: false, authToken: null };
+      savePersistedSession(next);
+      return { isAuthenticated: false, authToken: null };
+    }),
 
   switchRolePreview: (role) =>
     set((state) => {
@@ -145,14 +221,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         ACCOUNTANT: 'Comptable',
         AUDITOR: 'Auditeur Interne',
       };
-      return {
-        currentUser: {
-          ...state.currentUser,
-          roleCode: role,
-          roleName: roleLabels[role],
-          permissions: ROLE_PERMISSION_MAP[role],
-        },
+      const updatedUser: User = {
+        ...state.currentUser,
+        roleCode: role,
+        roleName: roleLabels[role],
+        permissions: ROLE_PERMISSION_MAP[role],
       };
+      savePersistedSession({ ...state, currentUser: updatedUser });
+      return { currentUser: updatedUser };
     }),
 
   setOrganization: (orgId, context) =>
@@ -164,7 +240,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const firstSeedReg = DEMO_REGISTERS.find((r) => r.branchId === nextBranchId);
       const nextRegisterId = context?.registerId ?? firstSeedReg?.id ?? '';
       const nextCurrency = context?.baseCurrency || seedOrg?.baseCurrency || state.reportingCurrency;
-      return {
+      const nextPatch = {
         activeOrganizationId: orgId,
         activeBranchId: nextBranchId,
         activeRegisterId: nextRegisterId,
@@ -181,20 +257,32 @@ export const useAppStore = create<AppState>((set, get) => ({
           defaultBranchId: nextBranchId || state.currentUser.defaultBranchId,
         },
       };
+      savePersistedSession({ ...state, ...nextPatch });
+      return nextPatch;
     }),
 
   setBranch: (branchId, registerId) =>
-    set(() => {
+    set((state) => {
       const firstReg = DEMO_REGISTERS.find((r) => r.branchId === branchId);
-      return {
+      const nextPatch = {
         activeBranchId: branchId,
         activeRegisterId: registerId ?? firstReg?.id ?? '',
       };
+      savePersistedSession({ ...state, ...nextPatch });
+      return nextPatch;
     }),
 
-  setRegister: (registerId) => set({ activeRegisterId: registerId }),
+  setRegister: (registerId) =>
+    set((state) => {
+      savePersistedSession({ ...state, activeRegisterId: registerId });
+      return { activeRegisterId: registerId };
+    }),
 
-  setReportingCurrency: (currency) => set({ reportingCurrency: currency }),
+  setReportingCurrency: (currency) =>
+    set((state) => {
+      savePersistedSession({ ...state, reportingCurrency: currency });
+      return { reportingCurrency: currency };
+    }),
 
   setLanguage: (lang) => {
     setAppLanguage(lang);
@@ -224,26 +312,49 @@ export const useAppStore = create<AppState>((set, get) => ({
   setMobileMenuOpen: (open) => set({ mobileMenuOpen: open }),
 
   setSimulatedOffline: (offline) =>
-    set({
-      simulatedOffline: offline,
-      isOnline: !offline,
+    set((state) => {
+      const browserOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      const nextPatch = {
+        simulatedOffline: offline,
+        isOnline: !offline && browserOnline,
+      };
+      savePersistedSession({ ...state, ...nextPatch });
+      return nextPatch;
     }),
 
   setApiConfig: (config) =>
-    set((state) => ({
-      apiMode: config.apiMode,
-      djangoApiUrl: isValidHttpUrl(config.djangoApiUrl)
-        ? config.djangoApiUrl.trim().replace(/\/+$/, '')
-        : state.djangoApiUrl,
-      edgeApiUrl: isValidHttpUrl(config.edgeApiUrl)
-        ? config.edgeApiUrl.trim().replace(/\/+$/, '')
-        : state.edgeApiUrl,
-    })),
+    set((state) => {
+      const nextPatch = {
+        apiMode: config.apiMode,
+        djangoApiUrl: isValidHttpUrl(config.djangoApiUrl)
+          ? config.djangoApiUrl.trim().replace(/\/+$/, '')
+          : state.djangoApiUrl,
+        edgeApiUrl: isValidHttpUrl(config.edgeApiUrl)
+          ? config.edgeApiUrl.trim().replace(/\/+$/, '')
+          : state.edgeApiUrl,
+      };
+      savePersistedSession({ ...state, ...nextPatch });
+      return nextPatch;
+    }),
 
   setPendingOutboxCount: (count) =>
     set((state) => (state.pendingOutboxCount === count ? state : { pendingOutboxCount: count })),
 
-  setLastSyncAt: (iso) => set({ lastSyncAt: iso }),
+  setLastSyncAt: (iso) =>
+    set((state) => {
+      savePersistedSession({ ...state, lastSyncAt: iso });
+      return { lastSyncAt: iso };
+    }),
 
   hasPermission: (perm) => get().currentUser.permissions.includes(perm),
 }));
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    const st = useAppStore.getState();
+    useAppStore.setState({ isOnline: !st.simulatedOffline });
+  });
+  window.addEventListener('offline', () => {
+    useAppStore.setState({ isOnline: false });
+  });
+}

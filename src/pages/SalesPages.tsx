@@ -29,6 +29,7 @@ import { useAppStore } from '@/src/store/useAppStore';
 import { notifyError, notifySuccess } from '@/src/store/useToastStore';
 import type { RefundRecord, Sale } from '@/src/types/domain';
 import { addMoney, convertCurrency, formatDateTime, formatNumber } from '@/src/utils/money';
+import { downloadSaleReceiptPdf } from '@/src/utils/receiptPdf';
 
 type SaleFilter = 'ALL' | 'COMPLETED' | 'REFUNDED' | 'VOIDED' | 'WAITING_SYNC';
 
@@ -261,35 +262,8 @@ export function SaleDetailPage() {
   const linkedMovements = movements.filter((m) => m.referenceCode === sale.receiptNumber);
 
   const handleDownloadReceipt = () => {
-    const lines = [
-      '========================================',
-      `${org?.name || 'POS ENTERPRISE'}`,
-      `${sale.branchName} · ${sale.registerName}`,
-      `Reçu: ${sale.receiptNumber} (${sale.status})`,
-      `Date: ${formatDateTime(sale.createdAt, language)}`,
-      `Client: ${sale.customerName}`,
-      `Caissier: ${sale.cashierName}`,
-      '----------------------------------------',
-      ...sale.items.map(
-        (i) => `${i.quantity}x ${i.name} (${i.unitPrice} ${sale.currency}) = ${i.lineTotal}`
-      ),
-      '----------------------------------------',
-      `Sous-total: ${sale.subtotal} ${sale.currency}`,
-      `Remises:    -${sale.totalDiscount} ${sale.currency}`,
-      `Taxes:      ${sale.totalTax} ${sale.currency}`,
-      `TOTAL TTC:  ${sale.grandTotal} ${sale.currency}`,
-      `Payé:       ${sale.paidAmount} ${sale.currency}`,
-      `Monnaie:    ${sale.changeDue} ${sale.currency}`,
-      '========================================',
-    ].join('\n');
-    const blob = new Blob([lines], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${sale.receiptNumber}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-    notifySuccess('Reçu téléchargé', `${sale.receiptNumber}.txt`);
+    const filename = downloadSaleReceiptPdf(sale, org, language);
+    notifySuccess('Reçu PDF téléchargé', filename);
   };
 
   const handleRefundSubmit = async (e: React.FormEvent) => {
@@ -393,7 +367,7 @@ export function SaleDetailPage() {
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             <Download className="w-3.5 h-3.5" />
-            Télécharger reçu
+            Télécharger reçu PDF
           </button>
           {hasPermission('sales.refund') && sale.status === 'COMPLETED' && linkedRefunds.length === 0 && (
             <button
