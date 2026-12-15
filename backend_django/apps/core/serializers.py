@@ -7,6 +7,7 @@ from apps.core.models import (
     CashRegister,
     Device,
     Organization,
+    RoleDefinition,
     Warehouse,
 )
 
@@ -57,10 +58,11 @@ class CashRegisterSerializer(serializers.ModelSerializer):
     branchId = serializers.CharField(source='branch_id')
     activeSessionId = serializers.CharField(source='active_session_id', allow_null=True)
     deviceId = serializers.CharField(source='device_id')
+    isActive = serializers.BooleanField(source='is_active')
 
     class Meta:
         model = CashRegister
-        fields = ['id', 'organizationId', 'branchId', 'code', 'name', 'status', 'activeSessionId', 'deviceId']
+        fields = ['id', 'organizationId', 'branchId', 'code', 'name', 'status', 'activeSessionId', 'deviceId', 'isActive']
 
 
 class DeviceSerializer(serializers.ModelSerializer):
@@ -105,3 +107,14 @@ class AppNotificationSerializer(serializers.ModelSerializer):
     class Meta:
         model = AppNotification
         fields = ['id', 'organizationId', 'severity', 'title', 'message', 'category', 'read', 'createdAt', 'targetRoute']
+
+
+class RoleDefinitionSerializer(serializers.ModelSerializer):
+    organizationId = serializers.CharField(source='organization_id', allow_null=True)
+    isSystem = serializers.BooleanField(source='is_system')
+    isActive = serializers.BooleanField(source='is_active')
+
+    class Meta:
+        model = RoleDefinition
+        fields = ['id', 'organizationId', 'code', 'name', 'description', 'permissions', 'isSystem', 'isActive']
+

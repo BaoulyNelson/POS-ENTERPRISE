@@ -8,4 +8,6 @@ urlpatterns = [
     path('auth/accept-invite/', views.accept_invite, name='auth-accept-invite'),
     path('users/', views.list_users, name='users-list'),
     path('users/<str:pk>/', views.update_user, name='users-detail'),
+    path('roles/', views.roles_collection, name='roles-collection'),
+    path('roles/<str:pk>/', views.role_detail, name='role-detail'),
 ]

@@ -6,7 +6,9 @@ import {
   Columns3,
   Download,
   Inbox,
+  RefreshCw,
   Search,
+  X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
@@ -19,6 +21,12 @@ export interface DataTableColumn<T> {
   sortable?: boolean;
   defaultVisible?: boolean;
   width?: string;
+}
+
+export interface DataTableBulkAction {
+  label: string;
+  tone?: 'default' | 'danger' | 'primary';
+  onClick: (selectedIds: string[]) => void;
 }
 
 interface DataTableProps<T> {
@@ -34,6 +42,12 @@ interface DataTableProps<T> {
   emptyDescription?: string;
   emptyAction?: React.ReactNode;
   pageSize?: number;
+  selectable?: boolean;
+  selectedIds?: string[];
+  onSelectionChange?: (ids: string[]) => void;
+  bulkActions?: DataTableBulkAction[];
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
 }
 
 export function DataTable<T>({
@@ -49,6 +63,12 @@ export function DataTable<T>({
   emptyDescription,
   emptyAction,
   pageSize = 10,
+  selectable = false,
+  selectedIds,
+  onSelectionChange,
+  bulkActions,
+  onRefresh,
+  isRefreshing = false,
 }: DataTableProps<T>) {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
@@ -56,7 +76,17 @@ export function DataTable<T>({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
   const [colsMenuOpen, setColsMenuOpen] = useState(false);
+  const [internalSelectedIds, setInternalSelectedIds] = useState<string[]>([]);
   const colsMenuRef = useRef<HTMLDivElement>(null);
+
+  const activeSelectedIds = selectedIds ?? internalSelectedIds;
+  const setSelectedIds = (next: string[]) => {
+    if (onSelectionChange) {
+      onSelectionChange(next);
+    } else {
+      setInternalSelectedIds(next);
+    }
+  };
 
   const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
@@ -125,6 +155,27 @@ export function DataTable<T>({
     setPage(1);
   }, [exportFileName, data.length]);
 
+  const pagedKeys = useMemo(() => pagedData.map((r) => rowKey(r)), [pagedData, rowKey]);
+  const allPagedSelected =
+    selectable && pagedKeys.length > 0 && pagedKeys.every((id) => activeSelectedIds.includes(id));
+
+  const toggleSelectAllPaged = () => {
+    if (allPagedSelected) {
+      setSelectedIds(activeSelectedIds.filter((id) => !pagedKeys.includes(id)));
+    } else {
+      const merged = new Set([...activeSelectedIds, ...pagedKeys]);
+      setSelectedIds(Array.from(merged));
+    }
+  };
+
+  const toggleRowSelect = (id: string) => {
+    if (activeSelectedIds.includes(id)) {
+      setSelectedIds(activeSelectedIds.filter((x) => x !== id));
+    } else {
+      setSelectedIds([...activeSelectedIds, id]);
+    }
+  };
+
   const handleSort = (key: string) => {
     if (sortKey === key) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -141,9 +192,14 @@ export function DataTable<T>({
   };
 
   const handleExportCsv = () => {
-    const headers = activeColumns.map((c) => escapeCsvCell(c.header)).join(',');
-    const rows = sortedData.map((row) =>
-      activeColumns.map((c) => escapeCsvCell(c.accessor(row))).join(',')
+    const exportCols = activeColumns.filter((c) => c.key !== 'actions');
+    const sourceRows =
+      selectable && activeSelectedIds.length > 0
+        ? sortedData.filter((r) => activeSelectedIds.includes(rowKey(r)))
+        : sortedData;
+    const headers = exportCols.map((c) => escapeCsvCell(c.header)).join(',');
+    const rows = sourceRows.map((row) =>
+      exportCols.map((c) => escapeCsvCell(c.accessor(row))).join(',')
     );
     const csv = [headers, ...rows].join('\n');
     const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -154,6 +210,8 @@ export function DataTable<T>({
     link.click();
     URL.revokeObjectURL(url);
   };
+
+  const totalColCount = activeColumns.length + (selectable ? 1 : 0);
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
@@ -177,6 +235,17 @@ export function DataTable<T>({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              title="Actualiser"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+
           <div className="relative" ref={colsMenuRef}>
             <button
               type="button"
@@ -216,16 +285,64 @@ export function DataTable<T>({
             >
               <Download className="w-3.5 h-3.5" />
               {t('common.exportCsv')}
+              {selectable && activeSelectedIds.length > 0 ? ` (${activeSelectedIds.length})` : ''}
             </button>
           )}
         </div>
       </div>
+
+      {/* Bulk Action Bar */}
+      {selectable && activeSelectedIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-blue-50/90 dark:bg-blue-950/40 border-b border-blue-200 dark:border-blue-900 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-blue-900 dark:text-blue-200">
+            <span>{activeSelectedIds.length} élément(s) sélectionné(s)</span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 dark:text-blue-300 hover:underline"
+            >
+              <X className="w-3 h-3" /> Effacer
+            </button>
+          </div>
+          {bulkActions && bulkActions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {bulkActions.map((act) => (
+                <button
+                  key={act.label}
+                  type="button"
+                  onClick={() => act.onClick(activeSelectedIds)}
+                  className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${
+                    act.tone === 'danger'
+                      ? 'bg-red-600 hover:bg-red-700 text-white'
+                      : act.tone === 'primary'
+                      ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {act.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Table */}
       <div className="overflow-x-auto">
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="bg-slate-50/90 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-[12px] font-semibold text-slate-500 dark:text-slate-400">
+              {selectable && (
+                <th className="px-3 py-2.5 w-10 text-center">
+                  <input
+                    type="checkbox"
+                    aria-label="Tout sélectionner sur cette page"
+                    checked={allPagedSelected}
+                    onChange={toggleSelectAllPaged}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  />
+                </th>
+              )}
               {activeColumns.map((col) => (
                 <th
                   key={col.key}
@@ -268,8 +385,8 @@ export function DataTable<T>({
             {isLoading ? (
               Array.from({ length: 5 }).map((_, idx) => (
                 <tr key={idx} className="animate-pulse">
-                  {activeColumns.map((c) => (
-                    <td key={c.key} className="px-4 py-3">
+                  {Array.from({ length: totalColCount }).map((__, cIdx) => (
+                    <td key={cIdx} className="px-4 py-3">
                       <div className="h-3.5 bg-slate-200 dark:bg-slate-800 rounded w-3/4" />
                     </td>
                   ))}
@@ -277,7 +394,7 @@ export function DataTable<T>({
               ))
             ) : pagedData.length === 0 ? (
               <tr>
-                <td colSpan={activeColumns.length} className="px-6 py-12 text-center">
+                <td colSpan={totalColCount} className="px-6 py-12 text-center">
                   <Inbox className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto mb-2" />
                   <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
                     {emptyTitle || t('common.noData')}
@@ -291,32 +408,58 @@ export function DataTable<T>({
                 </td>
               </tr>
             ) : (
-              pagedData.map((row) => (
-                <tr
-                  key={rowKey(row)}
-                  onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  className={`h-11 transition-colors ${
-                    onRowClick
-                      ? 'cursor-pointer hover:bg-blue-50/50 dark:hover:bg-slate-800/60'
-                      : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
-                  }`}
-                >
-                  {activeColumns.map((col) => (
-                    <td
-                      key={col.key}
-                      className={`px-4 py-2 text-slate-700 dark:text-slate-200 ${
-                        col.align === 'right'
-                          ? 'text-right font-mono tabular-nums'
-                          : col.align === 'center'
-                          ? 'text-center'
-                          : 'text-left'
-                      }`}
-                    >
-                      {col.render ? col.render(row) : String(col.accessor(row))}
-                    </td>
-                  ))}
-                </tr>
-              ))
+              pagedData.map((row) => {
+                const id = rowKey(row);
+                const isSelected = selectable && activeSelectedIds.includes(id);
+                return (
+                  <tr
+                    key={id}
+                    onClick={
+                      onRowClick
+                        ? (e) => {
+                            if ((e.target as HTMLElement).closest('button,input,select,a,label')) {
+                              return;
+                            }
+                            onRowClick(row);
+                          }
+                        : undefined
+                    }
+                    className={`h-11 transition-colors ${
+                      isSelected ? 'bg-blue-50/70 dark:bg-blue-950/30' : ''
+                    } ${
+                      onRowClick
+                        ? 'cursor-pointer hover:bg-blue-50/50 dark:hover:bg-slate-800/60'
+                        : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    {selectable && (
+                      <td className="px-3 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Sélectionner ligne ${id}`}
+                          checked={isSelected}
+                          onChange={() => toggleRowSelect(id)}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                        />
+                      </td>
+                    )}
+                    {activeColumns.map((col) => (
+                      <td
+                        key={col.key}
+                        className={`px-4 py-2 text-slate-700 dark:text-slate-200 ${
+                          col.align === 'right'
+                            ? 'text-right font-mono tabular-nums'
+                            : col.align === 'center'
+                            ? 'text-center'
+                            : 'text-left'
+                        }`}
+                      >
+                        {col.render ? col.render(row) : String(col.accessor(row))}
+                      </td>
+                    ))}
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

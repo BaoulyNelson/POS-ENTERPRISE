@@ -160,6 +160,16 @@ export function PosTerminalPage() {
     queryKey: ['promotions', activeOrganizationId],
     queryFn: () => apiClient.getPromotions(activeOrganizationId),
   });
+  const { data: paymentMethods = [] } = useQuery({
+    queryKey: ['paymentMethods', activeOrganizationId],
+    queryFn: () => apiClient.getPaymentMethodConfigs(activeOrganizationId),
+  });
+  const enabledMethods: PaymentMethod[] = useMemo(() => {
+    const list = paymentMethods.filter((m) => m.isEnabled).map((m) => m.method);
+    return list.length > 0
+      ? list
+      : ['CASH', 'MONCASH', 'NATCASH', 'CARD', 'BANK_TRANSFER', 'CUSTOMER_CREDIT'];
+  }, [paymentMethods]);
 
   const refreshHeldSales = async () => {
     const list = await offlineDb.getHeldSales(activeOrganizationId);
@@ -1103,7 +1113,7 @@ export function PosTerminalPage() {
                     }
                     className="sm:col-span-4 px-2.5 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md"
                   >
-                    {(['CASH', 'MONCASH', 'NATCASH', 'CARD', 'BANK_TRANSFER', 'CUSTOMER_CREDIT'] as PaymentMethod[]).map((m) => (
+                    {enabledMethods.map((m) => (
                       <option key={m} value={m}>
                         {t(`pos.paymentMethods.${m}`)}
                       </option>
@@ -1350,13 +1360,26 @@ export function PosTerminalPage() {
                   {h.items.length} article(s) · {h.currency} · {formatDateTime(h.createdAt, language)}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => handleResumeHeldSale(h)}
-                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-medium"
-              >
-                {t('pos.resumeThisSale')}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleResumeHeldSale(h)}
+                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-md font-medium"
+                >
+                  {t('pos.resumeThisSale')}
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await offlineDb.removeHeldSale(h.id);
+                    await refreshHeldSales();
+                  }}
+                  aria-label="Supprimer le panier en attente"
+                  className="p-1.5 text-slate-400 hover:text-red-600 rounded"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           ))}
         </div>

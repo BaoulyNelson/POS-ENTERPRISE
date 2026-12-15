@@ -779,6 +779,577 @@ async function main() {
     );
   });
 
+  await runTest('7.1 Modules A-B: Product edit, duplicate, variants, archive & Category/Brand dependency guards', async () => {
+    resetAll();
+    const copy = await apiClient.duplicateProduct({
+      organizationId: 'org-caraibe',
+      productId: 'prod-01',
+    });
+    assert.ok(copy.sku.endsWith('-CPY'));
+    assert.equal(copy.isActive, true);
+
+    const updated = await apiClient.updateProduct({
+      organizationId: 'org-caraibe',
+      productId: copy.id,
+      name: 'Café Kreyòl Édition Spéciale',
+      basePrice: '1490.00',
+      costPrice: '850.00',
+    });
+    assert.equal(updated.basePrice, '1490.00');
+    assert.equal(updated.version, 2);
+
+    const variant = await apiClient.addProductVariant({
+      organizationId: 'org-caraibe',
+      productId: copy.id,
+      sku: `${copy.sku}-1KG`,
+      barcode: '7450011009988',
+      label: 'Format 1 kg',
+      priceDelta: '950.00',
+      costPrice: '1600.00',
+    });
+    assert.equal(variant.priceDelta, '950.00');
+
+    const editedVar = await apiClient.updateProductVariant({
+      organizationId: 'org-caraibe',
+      productId: copy.id,
+      variantId: variant.id,
+      sku: variant.sku,
+      barcode: variant.barcode,
+      label: 'Format Familial 1 kg',
+      priceDelta: '1050.00',
+      costPrice: '1600.00',
+    });
+    assert.equal(editedVar.label, 'Format Familial 1 kg');
+
+    await apiClient.deleteProductVariant({
+      organizationId: 'org-caraibe',
+      productId: copy.id,
+      variantId: variant.id,
+    });
+    const archived = await apiClient.archiveProduct({
+      organizationId: 'org-caraibe',
+      productId: copy.id,
+      isActive: false,
+    });
+    assert.equal(archived.isActive, false);
+
+    // Category self-parent & delete-with-products guards
+    const cats = await apiClient.getCategories('org-caraibe');
+    const usedCat = cats.find((c) => c.id === 'cat-epicerie')!;
+    await assert.rejects(
+      () =>
+        apiClient.updateCategory({
+          organizationId: 'org-caraibe',
+          categoryId: usedCat.id,
+          code: usedCat.code,
+          name: usedCat.name,
+          parentId: usedCat.id,
+        }),
+      (err: ApiError) => err.code === 'INVALID_HIERARCHY'
+    );
+    await assert.rejects(
+      () =>
+        apiClient.deleteOrArchiveCategory({
+          organizationId: 'org-caraibe',
+          categoryId: usedCat.id,
+        }),
+      (err: ApiError) => err.code === 'DEPENDENCY_EXISTS' && err.status === 409
+    );
+
+    const brands = await apiClient.getBrands('org-caraibe');
+    const usedBrand = brands.find((b) => b.id === 'brd-kreyol')!;
+    await assert.rejects(
+      () =>
+        apiClient.deleteOrArchiveBrand({
+          organizationId: 'org-caraibe',
+          brandId: usedBrand.id,
+        }),
+      (err: ApiError) => err.code === 'DEPENDENCY_EXISTS' && err.status === 409
+    );
+  });
+
+  await runTest('7.2 Modules C-D: Customer & Supplier CRUD, open-balance archival guard, invoices & settlements', async () => {
+    resetAll();
+    // Customer with open balance cannot be archived
+    await assert.rejects(
+      () =>
+        apiClient.updateCustomer({
+          organizationId: 'org-caraibe',
+          customerId: 'cust-01',
+          isActive: false,
+        }),
+      (err: ApiError) => err.code === 'OPEN_BALANCE' && err.status === 409
+    );
+
+    // Customer with 0 balance can be archived cleanly
+    const archivedCust = await apiClient.updateCustomer({
+      organizationId: 'org-caraibe',
+      customerId: 'cust-03',
+      notes: 'Client archivé test',
+      isActive: false,
+    });
+    assert.equal(archivedCust.isActive, false);
+
+    // Overpayment rejected
+    await assert.rejects(
+      () =>
+        apiClient.recordCustomerPayment({
+          organizationId: 'org-caraibe',
+          customerId: 'cust-01',
+          amount: '999999.00',
+          currency: 'HTG',
+          method: 'BANK_TRANSFER',
+        }),
+      (err: ApiError) => err.code === 'OVERPAYMENT'
+    );
+
+    // Valid settlement reduces balance & posts accounting entry
+    const custPay = await apiClient.recordCustomerPayment({
+      organizationId: 'org-caraibe',
+      customerId: 'cust-01',
+      amount: '8400.00',
+      currency: 'HTG',
+      method: 'BANK_TRANSFER',
+      reference: 'VIR-TST-01',
+    });
+    assert.equal(custPay.amount, '8400.00');
+    const custAfter = (await apiClient.getCustomers('org-caraibe')).find((c) => c.id === 'cust-01')!;
+    assert.equal(custAfter.currentBalance, '60000.00');
+
+    // Supplier invoice + partial then full payment
+    const inv = await apiClient.createSupplierInvoice({
+      organizationId: 'org-caraibe',
+      supplierId: 'sup-01',
+      invoiceNumber: 'FAC-FRN-9901',
+      currency: 'HTG',
+      totalAmount: '15000.00',
+      invoiceDate: '2026-12-14',
+      dueDate: '2027-01-14',
+    });
+    assert.equal(inv.status, 'OPEN');
+
+    await apiClient.recordSupplierPayment({
+      organizationId: 'org-caraibe',
+      supplierId: 'sup-01',
+      invoiceId: inv.id,
+      amount: '5000.00',
+      currency: 'HTG',
+      method: 'BANK_TRANSFER',
+      reference: 'PAY-PART-1',
+    });
+    const invPartial = (await apiClient.getSupplierInvoices('org-caraibe', 'sup-01')).find((i) => i.id === inv.id)!;
+    assert.equal(invPartial.status, 'PARTIAL');
+
+    await apiClient.recordSupplierPayment({
+      organizationId: 'org-caraibe',
+      supplierId: 'sup-01',
+      invoiceId: inv.id,
+      amount: '10000.00',
+      currency: 'HTG',
+      method: 'BANK_TRANSFER',
+      reference: 'PAY-PART-2',
+    });
+    const invPaid = (await apiClient.getSupplierInvoices('org-caraibe', 'sup-01')).find((i) => i.id === inv.id)!;
+    assert.equal(invPaid.status, 'PAID');
+  });
+
+  await runTest('7.3 Modules E-F: Reserve/Release stock, Transfers, PO Draft->Approve->Partial->Receive & Return', async () => {
+    resetAll();
+    const rsv = await apiClient.reserveStock({
+      organizationId: 'org-caraibe',
+      balanceId: 'sb-01',
+      quantity: 5,
+      reason: 'Commande événementielle B2B',
+    });
+    assert.equal(rsv.quantityReserved, 9);
+    assert.equal(rsv.quantityAvailable, 75);
+
+    const rel = await apiClient.releaseStock({
+      organizationId: 'org-caraibe',
+      balanceId: 'sb-01',
+      quantity: 5,
+      reason: 'Annulation réservation événement',
+    });
+    assert.equal(rel.quantityReserved, 4);
+    assert.equal(rel.quantityAvailable, 80);
+
+    // Stock transfer conservation across warehouses
+    const trf = await apiClient.createDetailedStockTransfer({
+      organizationId: 'org-caraibe',
+      fromWarehouseId: 'wh-del-floor',
+      toWarehouseId: 'wh-pv-floor',
+      lines: [{ productId: 'prod-01', quantity: 10 }],
+      dispatchNow: true,
+    });
+    assert.equal(trf.status, 'IN_TRANSIT');
+    const afterDispatch = (await apiClient.getStockBalances('org-caraibe')).find((b) => b.id === 'sb-01')!;
+    assert.equal(afterDispatch.quantityAvailable, 70);
+
+    const trfDone = await apiClient.transitionStockTransfer({
+      organizationId: 'org-caraibe',
+      transferId: trf.id,
+      action: 'RECEIVE',
+    });
+    assert.equal(trfDone.status, 'RECEIVED');
+    const pvBal = (await apiClient.getStockBalances('org-caraibe')).find(
+      (b) => b.warehouseId === 'wh-pv-floor' && b.productId === 'prod-01'
+    )!;
+    assert.equal(pvBal.quantityAvailable, 62);
+
+    // PO Draft -> Edit -> Submit -> Approve -> Partial Receive -> Complete Receive -> Return
+    const draftPo = await apiClient.createDetailedPurchaseOrder({
+      organizationId: 'org-caraibe',
+      branchId: 'br-delmas',
+      warehouseId: 'wh-del-depot',
+      supplierId: 'sup-01',
+      currency: 'HTG',
+      expectedDate: '2026-12-28',
+      saveAsDraft: true,
+      lines: [{ productId: 'prod-05', orderedQty: 10, unitCost: '3900.00' }],
+    });
+    assert.equal(draftPo.status, 'DRAFT');
+
+    const editedPo = await apiClient.updateDraftPurchaseOrder({
+      organizationId: 'org-caraibe',
+      poId: draftPo.id,
+      supplierId: 'sup-01',
+      warehouseId: 'wh-del-depot',
+      expectedDate: '2026-12-29',
+      lines: [{ productId: 'prod-05', orderedQty: 12, unitCost: '3900.00' }],
+    });
+    assert.equal(editedPo.totalAmount, '46800.00');
+
+    await apiClient.transitionPurchaseOrder({ organizationId: 'org-caraibe', poId: editedPo.id, action: 'SUBMIT' });
+    await apiClient.transitionPurchaseOrder({ organizationId: 'org-caraibe', poId: editedPo.id, action: 'APPROVE' });
+
+    const partialPo = await apiClient.receivePurchaseOrder({
+      organizationId: 'org-caraibe',
+      poId: editedPo.id,
+      receivedLines: [{ productId: 'prod-05', quantity: 5 }],
+    });
+    assert.equal(partialPo.status, 'PARTIAL_RECEIVED');
+
+    const fullPo = await apiClient.receivePurchaseOrder({
+      organizationId: 'org-caraibe',
+      poId: editedPo.id,
+      receivedLines: [{ productId: 'prod-05', quantity: 7 }],
+    });
+    assert.equal(fullPo.status, 'RECEIVED');
+
+    const ret = await apiClient.createPurchaseReturn({
+      organizationId: 'org-caraibe',
+      poId: fullPo.id,
+      productId: 'prod-05',
+      quantity: 2,
+      reason: 'Sacs éventrés au déchargement',
+    });
+    assert.equal(ret.quantity, 2);
+  });
+
+  await runTest('7.4 Modules G-I: Sale Void, Cash Register CRUD, Cash Movements & Payment Method validation', async () => {
+    resetAll();
+    // Sale with existing refund (sale-1003) cannot be voided
+    await assert.rejects(
+      () =>
+        apiClient.voidSale({
+          organizationId: 'org-caraibe',
+          saleId: 'sale-1003',
+          reason: 'Tentative annulation interdite',
+        }),
+      (err: ApiError) => err.code === 'HAS_REFUNDS' && err.status === 409
+    );
+
+    // Eligible sale-1001 can be voided and stock is restored
+    const beforeProd01 = (await apiClient.getStockBalances('org-caraibe')).find((b) => b.id === 'sb-01')!.quantityAvailable;
+    const voided = await apiClient.voidSale({
+      organizationId: 'org-caraibe',
+      saleId: 'sale-1001',
+      reason: 'Erreur facturation client B2B',
+    });
+    assert.equal(voided.status, 'VOIDED');
+    const afterProd01 = (await apiClient.getStockBalances('org-caraibe')).find((b) => b.id === 'sb-01')!.quantityAvailable;
+    assert.equal(afterProd01, beforeProd01 + 10);
+
+    // Double void rejected
+    await assert.rejects(
+      () =>
+        apiClient.voidSale({
+          organizationId: 'org-caraibe',
+          saleId: 'sale-1001',
+          reason: 'Double annulation',
+        }),
+      (err: ApiError) => err.code === 'ALREADY_VOIDED'
+    );
+
+    // Cash register CRUD + cash movement + insufficient cash check
+    const reg = await apiClient.createCashRegister({
+      organizationId: 'org-caraibe',
+      branchId: 'br-delmas',
+      code: 'DEL-99',
+      name: 'Caisse Mobile Test',
+      deviceId: 'POS-TEST-99',
+    });
+    const updReg = await apiClient.updateCashRegister({
+      organizationId: 'org-caraibe',
+      registerId: reg.id,
+      name: 'Caisse Mobile Test v2',
+    });
+    assert.equal(updReg.name, 'Caisse Mobile Test v2');
+
+    const cashIn = await apiClient.recordCashMovement({
+      organizationId: 'org-caraibe',
+      sessionId: 'cs-001',
+      type: 'CASH_IN',
+      currency: 'HTG',
+      amount: '5000.00',
+      reason: 'Appoint monnaie matin',
+    });
+    assert.equal(cashIn.amount, '5000.00');
+
+    await assert.rejects(
+      () =>
+        apiClient.recordCashMovement({
+          organizationId: 'org-caraibe',
+          sessionId: 'cs-001',
+          type: 'CASH_OUT',
+          currency: 'HTG',
+          amount: '9999999.00',
+          reason: 'Sortie excessive',
+        }),
+      (err: ApiError) => err.code === 'INSUFFICIENT_CASH'
+    );
+
+    // Payment method requiresReference validation
+    await assert.rejects(
+      () =>
+        apiClient.createPaymentRecord({
+          organizationId: 'org-caraibe',
+          method: 'MONCASH',
+          currency: 'HTG',
+          amount: '1500.00',
+          reference: '',
+        }),
+      (err: ApiError) => err.code === 'REFERENCE_REQUIRED'
+    );
+    const payRec = await apiClient.createPaymentRecord({
+      organizationId: 'org-caraibe',
+      method: 'MONCASH',
+      currency: 'HTG',
+      amount: '1500.00',
+      reference: 'MC-998811',
+    });
+    const reconciledPay = await apiClient.reconcilePaymentRecord({
+      organizationId: 'org-caraibe',
+      paymentId: payRec.id,
+      status: 'RECONCILED',
+    });
+    assert.equal(reconciledPay.status, 'RECONCILED');
+  });
+
+  await runTest('7.5 Modules J-L: Expense Workflow, Double-Entry Accounting, Period Lock & Multi-Currency', async () => {
+    resetAll();
+    const expDraft = await apiClient.createExpenseRecord({
+      organizationId: 'org-caraibe',
+      branchId: 'br-delmas',
+      branchName: 'Siège Delmas 33',
+      category: 'Fournitures',
+      description: 'Ramettes papier A4',
+      currency: 'HTG',
+      amount: '2400.00',
+      expenseDate: '2026-12-14',
+      initialStatus: 'DRAFT',
+    });
+    assert.equal(expDraft.status, 'DRAFT');
+
+    await apiClient.updateExpense({
+      organizationId: 'org-caraibe',
+      expenseId: expDraft.id,
+      amount: '2600.00',
+    });
+    await apiClient.transitionExpense({ organizationId: 'org-caraibe', expenseId: expDraft.id, action: 'SUBMIT' });
+    await apiClient.transitionExpense({
+      organizationId: 'org-caraibe',
+      expenseId: expDraft.id,
+      action: 'REJECT',
+      reason: 'Justificatif manquant',
+    });
+    await apiClient.transitionExpense({ organizationId: 'org-caraibe', expenseId: expDraft.id, action: 'SUBMIT' });
+    await apiClient.transitionExpense({ organizationId: 'org-caraibe', expenseId: expDraft.id, action: 'APPROVE' });
+    const paidExp = await apiClient.transitionExpense({
+      organizationId: 'org-caraibe',
+      expenseId: expDraft.id,
+      action: 'PAY',
+    });
+    assert.equal(paidExp.status, 'PAID');
+
+    // Accounting unbalanced entry guard
+    const newAcc = await apiClient.createAccountingAccount({
+      organizationId: 'org-caraibe',
+      code: '625000',
+      name: 'Frais de déplacement',
+      accountClass: 'EXPENSE',
+      currency: 'HTG',
+    });
+    assert.equal(newAcc.code, '625000');
+
+    await assert.rejects(
+      () =>
+        apiClient.createJournalEntry({
+          organizationId: 'org-caraibe',
+          journalCode: 'J-OD',
+          reference: 'OD-BAD',
+          description: 'Déséquilibrée',
+          currency: 'HTG',
+          lines: [
+            { accountCode: '625000', debit: '1000.00', credit: '0.00' },
+            { accountCode: '101100', debit: '0.00', credit: '900.00' },
+          ],
+        }),
+      (err: ApiError) => err.code === 'UNBALANCED_ENTRY'
+    );
+
+    const postedEntry = await apiClient.createJournalEntry({
+      organizationId: 'org-caraibe',
+      journalCode: 'J-OD',
+      reference: 'OD-OK-01',
+      description: 'Mission Cap-Haïtien',
+      currency: 'HTG',
+      lines: [
+        { accountCode: '625000', debit: '1000.00', credit: '0.00' },
+        { accountCode: '101100', debit: '0.00', credit: '1000.00' },
+      ],
+    });
+    assert.equal(postedEntry.status, 'POSTED');
+
+    // Reversal creates counter-entry and marks original REVERSED (no deletion)
+    const counterEntry = await apiClient.transitionJournalEntry({
+      organizationId: 'org-caraibe',
+      entryId: postedEntry.id,
+      action: 'REVERSE',
+      reason: 'Correction imputation analytique',
+    });
+    assert.equal(counterEntry.status, 'POSTED');
+    const origAfterRev = (await apiClient.getAccountingEntries('org-caraibe')).find((e) => e.id === postedEntry.id)!;
+    assert.equal(origAfterRev.status, 'REVERSED');
+
+    // Period close blocks posting in closed date range
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const period = await apiClient.createAccountingPeriod({
+      organizationId: 'org-caraibe',
+      code: 'PER-TST-CUR',
+      name: 'Période test courante',
+      startDate: todayIso,
+      endDate: todayIso,
+    });
+    await apiClient.closeAccountingPeriod({ organizationId: 'org-caraibe', periodId: period.id });
+    await assert.rejects(
+      () =>
+        apiClient.createJournalEntry({
+          organizationId: 'org-caraibe',
+          journalCode: 'J-OD',
+          reference: 'OD-LOCKED',
+          description: 'Sur période clôturée',
+          currency: 'HTG',
+          lines: [
+            { accountCode: '625000', debit: '500.00', credit: '0.00' },
+            { accountCode: '101100', debit: '0.00', credit: '500.00' },
+          ],
+        }),
+      (err: ApiError) => err.code === 'PERIOD_CLOSED' && err.status === 409
+    );
+
+    // Multi-currency: base currency protected, FX rate preserves history
+    await assert.rejects(
+      () =>
+        apiClient.updateOrgCurrencies({
+          organizationId: 'org-caraibe',
+          supportedCurrencies: ['USD'],
+        }),
+      (err: ApiError) => err.code === 'BASE_CURRENCY_REQUIRED'
+    );
+    const newRate = await apiClient.createExchangeRate({
+      organizationId: 'org-caraibe',
+      fromCurrency: 'USD',
+      toCurrency: 'HTG',
+      rate: '133.2500',
+      source: 'BRH_REFERENCE',
+    });
+    assert.equal(newRate.isActive, true);
+    const allRates = await apiClient.getExchangeRates('org-caraibe');
+    const activeUsd = allRates.filter((r) => r.fromCurrency === 'USD' && r.toCurrency === 'HTG' && r.isActive);
+    assert.equal(activeUsd.length, 1);
+  });
+
+  await runTest('7.6 Modules M-N & Notifications: Orgs, Branches, Custom Roles & Notification Preferences', async () => {
+    resetAll();
+    const updOrg = await apiClient.updateOrganization({
+      organizationId: 'org-caraibe',
+      defaultTaxRate: '10.00',
+      phone: '+509 2811-0099',
+    });
+    assert.equal(updOrg.phone, '+509 2811-0099');
+
+    // Main branch cannot be archived
+    await assert.rejects(
+      () =>
+        apiClient.updateBranch({
+          organizationId: 'org-caraibe',
+          branchId: 'br-delmas',
+          isActive: false,
+        }),
+      (err: ApiError) => err.code === 'MAIN_BRANCH_LOCKED'
+    );
+
+    // Custom role creation -> assign to user -> role_in_use deletion guard -> reassign -> delete succeeds
+    const customRole = await apiClient.createRoleDefinition({
+      organizationId: 'org-caraibe',
+      code: 'SUPERVISOR_CAISSE',
+      name: 'Superviseur Caisses',
+      permissions: ['pos.operate', 'cash.open_close', 'sales.view'],
+    });
+    assert.equal(customRole.isSystem, false);
+
+    const usr = (await apiClient.getUsers('org-caraibe')).find((u) => u.roleCode === 'CASHIER')!;
+    const assigned = await apiClient.updateUser({
+      organizationId: 'org-caraibe',
+      userId: usr.id,
+      roleCode: customRole.code,
+    });
+    assert.equal(assigned.roleCode, 'SUPERVISOR_CAISSE');
+
+    await assert.rejects(
+      () => apiClient.deleteRoleDefinition({ organizationId: 'org-caraibe', roleId: customRole.id }),
+      (err: ApiError) => err.code === 'ROLE_IN_USE' && err.status === 409
+    );
+
+    await apiClient.updateUser({
+      organizationId: 'org-caraibe',
+      userId: usr.id,
+      roleCode: 'CASHIER',
+    });
+    await apiClient.deleteRoleDefinition({ organizationId: 'org-caraibe', roleId: customRole.id });
+
+    // Notifications read-all & preferences persistence
+    const readRes = await apiClient.markAllNotificationsRead('org-caraibe');
+    assert.ok(readRes.updatedCount >= 1);
+    const notifsAfter = await apiClient.getNotifications('org-caraibe');
+    assert.equal(notifsAfter.filter((n) => !n.read).length, 0);
+
+    const savedPrefs = await apiClient.saveNotificationPreferences({
+      organizationId: 'org-caraibe',
+      stockAlerts: true,
+      syncAlerts: false,
+      cashDiscrepancyAlerts: true,
+      purchasingAlerts: true,
+      securityAlerts: true,
+      emailDigest: true,
+    });
+    assert.equal(savedPrefs.syncAlerts, false);
+    assert.equal(savedPrefs.emailDigest, true);
+    const reloadedPrefs = await apiClient.getNotificationPreferences('org-caraibe');
+    assert.equal(reloadedPrefs.emailDigest, true);
+  });
+
   console.log(`\nExecuted ${passed} audit tests (${process.exitCode ? 'FAILURES DETECTED' : 'ALL PASSED'}).`);
 }
 

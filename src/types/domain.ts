@@ -93,6 +93,7 @@ export interface CashRegister {
   status: 'OPEN' | 'CLOSED' | 'LOCKED';
   activeSessionId?: string;
   deviceId: string;
+  isActive?: boolean;
 }
 
 export interface Device {
@@ -115,7 +116,7 @@ export interface User {
   defaultBranchId: string;
   fullName: string;
   email: string;
-  roleCode: RoleCode;
+  roleCode: RoleCode | string;
   roleName: string;
   permissions: PermissionCode[];
   mfaEnabled: boolean;
@@ -130,6 +131,9 @@ export interface Category {
   code: string;
   name: string;
   parentId?: string;
+  description?: string;
+  imageUrl?: string;
+  isActive?: boolean;
   productCount: number;
 }
 
@@ -138,6 +142,8 @@ export interface Brand {
   organizationId: string;
   name: string;
   country: string;
+  description?: string;
+  isActive?: boolean;
   productCount: number;
 }
 
@@ -196,11 +202,14 @@ export type StockMovementType =
   | 'SALE_OUT'
   | 'REFUND_IN'
   | 'PURCHASE_IN'
+  | 'PURCHASE_RETURN'
   | 'TRANSFER_OUT'
   | 'TRANSFER_IN'
   | 'ADJUSTMENT_IN'
   | 'ADJUSTMENT_OUT'
-  | 'COUNT_RECONCILIATION';
+  | 'COUNT_RECONCILIATION'
+  | 'RESERVE'
+  | 'RELEASE';
 
 export interface StockMovement {
   id: string;
@@ -216,8 +225,9 @@ export interface StockMovement {
   balanceAfter: number;
   unitCost: string;
   currency: CurrencyCode;
-  referenceType: 'SALE' | 'REFUND' | 'PURCHASE_RECEIPT' | 'TRANSFER' | 'COUNT' | 'ADJUSTMENT';
+  referenceType: 'SALE' | 'REFUND' | 'PURCHASE_RECEIPT' | 'PURCHASE_RETURN' | 'TRANSFER' | 'COUNT' | 'ADJUSTMENT';
   referenceCode: string;
+  reason?: string;
   performedBy: string;
   createdAt: string;
 }
@@ -236,8 +246,25 @@ export interface Customer {
   currentBalance: string;
   currency: CurrencyCode;
   loyaltyPoints: number;
+  notes?: string;
   lastPurchaseAt?: string;
   isActive: boolean;
+}
+
+export interface CustomerPayment {
+  id: string;
+  organizationId: string;
+  customerId: string;
+  customerName: string;
+  paymentNumber: string;
+  amount: string;
+  currency: CurrencyCode;
+  amountInCustomerCurrency?: string;
+  method: PaymentMethod;
+  reference?: string;
+  notes?: string;
+  recordedBy: string;
+  createdAt: string;
 }
 
 export interface Supplier {
@@ -249,10 +276,48 @@ export interface Supplier {
   phone: string;
   email: string;
   country: string;
+  address?: string;
+  taxId?: string;
+  notes?: string;
   currency: CurrencyCode;
   currentBalance: string;
   paymentTermsDays: number;
   isActive: boolean;
+}
+
+export interface SupplierInvoice {
+  id: string;
+  organizationId: string;
+  supplierId: string;
+  supplierName: string;
+  poId?: string;
+  poNumber?: string;
+  invoiceNumber: string;
+  currency: CurrencyCode;
+  totalAmount: string;
+  paidAmount: string;
+  status: 'OPEN' | 'PARTIAL' | 'PAID';
+  invoiceDate: string;
+  dueDate: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface SupplierPayment {
+  id: string;
+  organizationId: string;
+  supplierId: string;
+  supplierName: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  paymentNumber: string;
+  amount: string;
+  currency: CurrencyCode;
+  method: PaymentMethod;
+  reference?: string;
+  notes?: string;
+  recordedBy: string;
+  createdAt: string;
 }
 
 export type PaymentMethod = 'CASH' | 'CARD' | 'MONCASH' | 'NATCASH' | 'BANK_TRANSFER' | 'CUSTOMER_CREDIT';
@@ -266,6 +331,36 @@ export interface PaymentEntry {
   baseAmount: string; // Converted to organization base currency
   reference?: string;
   paidAt: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  organizationId: string;
+  saleId?: string;
+  receiptNumber?: string;
+  customerId?: string;
+  customerName?: string;
+  method: PaymentMethod;
+  currency: CurrencyCode;
+  amount: string;
+  baseAmount: string;
+  baseCurrency: CurrencyCode;
+  reference?: string;
+  status: 'COMPLETED' | 'PENDING' | 'RECONCILED' | 'REFUNDED';
+  reconciledAt?: string;
+  notes?: string;
+  paidAt: string;
+}
+
+export interface PaymentMethodConfig {
+  id?: string;
+  organizationId?: string;
+  method: PaymentMethod;
+  label: string;
+  isEnabled: boolean;
+  requiresReference: boolean;
+  feePercent?: string;
+  supportedCurrencies?: CurrencyCode[];
 }
 
 export interface SaleItem {
@@ -365,6 +460,8 @@ export interface CashSession {
   countedBalances?: Record<CurrencyCode, string>;
   variance?: Record<CurrencyCode, string>;
   notes?: string;
+  reconciledAt?: string;
+  reconciledBy?: string;
 }
 
 export interface CashMovement {
@@ -390,12 +487,23 @@ export interface ExpenseRecord {
   category: string;
   description: string;
   supplierName?: string;
+  documentRef?: string;
+  rejectionReason?: string;
   currency: CurrencyCode;
   amount: string;
   baseAmount: string;
-  status: 'APPROVED' | 'PENDING' | 'PAID';
+  status: 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'PAID';
   recordedBy: string;
   expenseDate: string;
+}
+
+export interface PurchaseOrderLine {
+  productId: string;
+  sku: string;
+  productName: string;
+  orderedQty: number;
+  receivedQty: number;
+  unitCost: string;
 }
 
 export interface PurchaseOrder {
@@ -404,26 +512,60 @@ export interface PurchaseOrder {
   organizationId: string;
   branchId: string;
   warehouseId: string;
+  warehouseName?: string;
   supplierId: string;
   supplierName: string;
   currency: CurrencyCode;
   totalAmount: string;
-  status: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'PARTIAL_RECEIVED' | 'RECEIVED' | 'CANCELLED';
+  status: 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'PARTIAL_RECEIVED' | 'RECEIVED' | 'CANCELLED';
   expectedDate: string;
   itemsCount: number;
+  receivedUnits?: number;
+  notes?: string;
+  lines?: PurchaseOrderLine[];
   createdBy: string;
   createdAt: string;
+}
+
+export interface PurchaseReturn {
+  id: string;
+  returnNumber: string;
+  organizationId: string;
+  purchaseOrderId: string;
+  poNumber: string;
+  supplierId: string;
+  supplierName: string;
+  warehouseId: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  amount: string;
+  currency: CurrencyCode;
+  reason: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface StockTransferLine {
+  productId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
 }
 
 export interface StockTransfer {
   id: string;
   transferNumber: string;
   organizationId: string;
+  fromWarehouseId?: string;
   fromWarehouseName: string;
+  toWarehouseId?: string;
   toWarehouseName: string;
   itemsCount: number;
   totalUnits: number;
-  status: 'DRAFT' | 'IN_TRANSIT' | 'RECEIVED';
+  status: 'DRAFT' | 'IN_TRANSIT' | 'RECEIVED' | 'CANCELLED';
+  lines?: StockTransferLine[];
+  notes?: string;
   initiatedBy: string;
   createdAt: string;
 }
@@ -432,11 +574,13 @@ export interface InventoryCount {
   id: string;
   countNumber: string;
   organizationId: string;
+  warehouseId?: string;
   warehouseName: string;
   scope: string;
   itemsCounted: number;
   varianceUnits: number;
   status: 'IN_PROGRESS' | 'PENDING_RECONCILIATION' | 'RECONCILED';
+  notes?: string;
   countedBy: string;
   startedAt: string;
 }
@@ -449,6 +593,19 @@ export interface AccountingAccount {
   accountClass: 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE';
   currency: CurrencyCode;
   balance: string;
+  isActive?: boolean;
+}
+
+export interface AccountingPeriod {
+  id: string;
+  organizationId: string;
+  code: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  status: 'OPEN' | 'CLOSED';
+  closedBy?: string;
+  closedAt?: string;
 }
 
 export interface AccountingEntryLine {
@@ -468,7 +625,7 @@ export interface AccountingEntry {
   currency: CurrencyCode;
   totalDebit: string;
   totalCredit: string;
-  status: 'POSTED' | 'REVERSED';
+  status: 'DRAFT' | 'VALIDATED' | 'POSTED' | 'REVERSED';
   postedAt: string;
   postedBy: string;
   lines: AccountingEntryLine[];
@@ -532,6 +689,27 @@ export interface AppNotification {
   read: boolean;
   createdAt: string;
   targetRoute?: string;
+}
+
+export interface NotificationPreference {
+  organizationId: string;
+  stockAlerts: boolean;
+  syncAlerts: boolean;
+  cashDiscrepancyAlerts: boolean;
+  purchasingAlerts: boolean;
+  securityAlerts: boolean;
+  emailDigest: boolean;
+}
+
+export interface RoleDefinition {
+  id: string;
+  organizationId?: string;
+  code: RoleCode | string;
+  name: string;
+  permissions: PermissionCode[];
+  isSystem: boolean;
+  isActive?: boolean;
+  description?: string;
 }
 
 export interface HeldSale {

@@ -13,20 +13,26 @@ from apps.catalog.models import (
 class CategorySerializer(serializers.ModelSerializer):
     organizationId = serializers.CharField(source='organization_id')
     parentId = serializers.CharField(source='parent_id', allow_null=True)
+    imageUrl = serializers.CharField(source='image_url', allow_null=True)
     productCount = serializers.IntegerField(source='product_count')
+    isActive = serializers.BooleanField(source='is_active')
 
     class Meta:
         model = Category
-        fields = ['id', 'organizationId', 'code', 'name', 'parentId', 'productCount']
+        fields = [
+            'id', 'organizationId', 'code', 'name', 'parentId',
+            'description', 'imageUrl', 'productCount', 'isActive',
+        ]
 
 
 class BrandSerializer(serializers.ModelSerializer):
     organizationId = serializers.CharField(source='organization_id')
     productCount = serializers.IntegerField(source='product_count')
+    isActive = serializers.BooleanField(source='is_active')
 
     class Meta:
         model = Brand
-        fields = ['id', 'organizationId', 'name', 'country', 'productCount']
+        fields = ['id', 'organizationId', 'name', 'country', 'description', 'productCount', 'isActive']
 
 
 class ProductVariantSerializer(serializers.ModelSerializer):

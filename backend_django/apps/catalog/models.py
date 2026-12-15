@@ -9,7 +9,10 @@ class Category(models.Model):
     code = models.CharField(max_length=32)
     name = models.CharField(max_length=120)
     parent_id = models.CharField(max_length=64, blank=True, null=True)
+    description = models.TextField(blank=True)
+    image_url = models.TextField(blank=True, null=True)
     product_count = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         unique_together = ('organization', 'code')
@@ -20,7 +23,9 @@ class Brand(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='brands')
     name = models.CharField(max_length=120)
     country = models.CharField(max_length=80, blank=True)
+    description = models.TextField(blank=True)
     product_count = models.IntegerField(default=0)
+    is_active = models.BooleanField(default=True)
 
 
 class Product(models.Model):
@@ -41,7 +46,7 @@ class Product(models.Model):
     max_stock = models.IntegerField(default=100)
     track_batches = models.BooleanField(default=False)
     track_serials = models.BooleanField(default=False)
-    image_url = models.CharField(max_length=512, blank=True, null=True)
+    image_url = models.TextField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
     version = models.IntegerField(default=1)
 

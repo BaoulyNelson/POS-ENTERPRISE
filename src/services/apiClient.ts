@@ -1,35 +1,19 @@
+import { ROLE_PERMISSION_MAP } from '@/src/data/demoSeed';
 import {
-  DEMO_ACCOUNTING_ENTRIES,
-  DEMO_ACCOUNTS,
-  DEMO_AUDIT_LOGS,
-  DEMO_BRANCHES,
-  DEMO_BRANDS,
-  DEMO_CASH_MOVEMENTS,
-  DEMO_CASH_SESSIONS,
-  DEMO_CATEGORIES,
-  DEMO_CONFLICTS,
-  DEMO_COUNTS,
-  DEMO_CUSTOMERS,
-  DEMO_DEVICES,
-  DEMO_EXCHANGE_RATES,
-  DEMO_EXPENSES,
-  DEMO_NOTIFICATIONS,
-  DEMO_ORGANIZATIONS,
-  DEMO_PRICE_LISTS,
-  DEMO_PRODUCTS,
-  DEMO_PROMOTIONS,
-  DEMO_PURCHASE_ORDERS,
-  DEMO_REFUNDS,
-  DEMO_REGISTERS,
-  DEMO_SALES,
-  DEMO_STOCK_BALANCES,
-  DEMO_STOCK_MOVEMENTS,
-  DEMO_SUPPLIERS,
-  DEMO_TRANSFERS,
-  DEMO_USERS,
-  DEMO_WAREHOUSES,
-  ROLE_PERMISSION_MAP,
-} from '@/src/data/demoSeed';
+  type ApiError,
+  createUuid,
+  djangoFetch,
+  getDemoDb,
+  isStrictFiniteNumeric,
+  isValidImageUrlOrDataUrl,
+  resetDemoState,
+} from '@/src/services/apiCore';
+import { crudPhase1 } from '@/src/services/crudPhase1';
+import { crudPhase2 } from '@/src/services/crudPhase2';
+import { crudPhase3 } from '@/src/services/crudPhase3';
+import { crudPhase4 } from '@/src/services/crudPhase4';
+import { crudPhase5 } from '@/src/services/crudPhase5';
+import { crudPhase6 } from '@/src/services/crudPhase6';
 import { offlineDb } from '@/src/services/offlineDb';
 import { useAppStore } from '@/src/store/useAppStore';
 import type {
@@ -79,133 +63,8 @@ import {
   toDecimal,
 } from '@/src/utils/money';
 
-export interface ApiError {
-  code: string;
-  message: string;
-  status: number;
-  details?: Record<string, string[]>;
-}
-
-/**
- * In-memory mutable demonstration state isolated strictly by organizationId.
- * When apiMode === 'django' | 'edge', HTTP requests route to /api/v1/* with Bearer token,
- * X-Organization-ID, X-Branch-ID, and Idempotency-Key headers.
- */
-class DemoStateEngine {
-  organizations: Organization[] = structuredClone(DEMO_ORGANIZATIONS);
-  branches: Branch[] = structuredClone(DEMO_BRANCHES);
-  warehouses: Warehouse[] = structuredClone(DEMO_WAREHOUSES);
-  registers: CashRegister[] = structuredClone(DEMO_REGISTERS);
-  devices: Device[] = structuredClone(DEMO_DEVICES);
-  users: User[] = structuredClone(DEMO_USERS);
-  categories: Category[] = structuredClone(DEMO_CATEGORIES);
-  brands: Brand[] = structuredClone(DEMO_BRANDS);
-  products: Product[] = structuredClone(DEMO_PRODUCTS);
-  stockBalances: StockBalance[] = structuredClone(DEMO_STOCK_BALANCES);
-  stockMovements: StockMovement[] = structuredClone(DEMO_STOCK_MOVEMENTS);
-  customers: Customer[] = structuredClone(DEMO_CUSTOMERS);
-  suppliers: Supplier[] = structuredClone(DEMO_SUPPLIERS);
-  sales: Sale[] = structuredClone(DEMO_SALES);
-  refunds: RefundRecord[] = structuredClone(DEMO_REFUNDS);
-  exchangeRates: ExchangeRate[] = structuredClone(DEMO_EXCHANGE_RATES);
-  cashSessions: CashSession[] = structuredClone(DEMO_CASH_SESSIONS);
-  cashMovements: CashMovement[] = structuredClone(DEMO_CASH_MOVEMENTS);
-  expenses: ExpenseRecord[] = structuredClone(DEMO_EXPENSES);
-  purchaseOrders: PurchaseOrder[] = structuredClone(DEMO_PURCHASE_ORDERS);
-  transfers: StockTransfer[] = structuredClone(DEMO_TRANSFERS);
-  counts: InventoryCount[] = structuredClone(DEMO_COUNTS);
-  accounts: AccountingAccount[] = structuredClone(DEMO_ACCOUNTS);
-  accountingEntries: AccountingEntry[] = structuredClone(DEMO_ACCOUNTING_ENTRIES);
-  priceLists: PriceList[] = structuredClone(DEMO_PRICE_LISTS);
-  promotions: Promotion[] = structuredClone(DEMO_PROMOTIONS);
-  conflicts: SyncConflict[] = structuredClone(DEMO_CONFLICTS);
-  auditLogs: AuditLog[] = structuredClone(DEMO_AUDIT_LOGS);
-  notifications: AppNotification[] = structuredClone(DEMO_NOTIFICATIONS);
-  processedIdempotencyKeys = new Set<string>(DEMO_SALES.map((s) => s.idempotencyKey));
-  outboxSeq = 4824;
-}
-
-let demoDb = new DemoStateEngine();
-
-export function resetDemoState(): void {
-  demoDb = new DemoStateEngine();
-}
-
-function validateSafeApiBaseUrl(rawUrl: string): string {
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('Invalid scheme');
-    }
-    return parsed.toString().replace(/\/+$/, '');
-  } catch {
-    throw {
-      code: 'INVALID_API_URL',
-      message: 'URL serveur API invalide : protocole http:// ou https:// requis.',
-      status: 400,
-    } satisfies ApiError;
-  }
-}
-
-function isStrictFiniteNumeric(raw: string): boolean {
-  const cleaned = raw.trim();
-  if (!cleaned) return false;
-  return /^-?\d+(\.\d+)?$/.test(cleaned);
-}
-
-/**
- * HTTP Transport helper for real Django REST Framework (/api/v1/) & Edge API integration.
- */
-async function djangoFetch<T>(
-  endpoint: string,
-  options: RequestInit & { idempotencyKey?: string; skipAuth?: boolean } = {}
-): Promise<T> {
-  const state = useAppStore.getState();
-  const rawBase = state.apiMode === 'edge' ? state.edgeApiUrl : state.djangoApiUrl;
-  const baseUrl = validateSafeApiBaseUrl(rawBase);
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    'X-Organization-ID': state.activeOrganizationId,
-    'X-Branch-ID': state.activeBranchId,
-    ...(state.authToken && !options.skipAuth ? { Authorization: `Bearer ${state.authToken}` } : {}),
-    ...(options.idempotencyKey ? { 'Idempotency-Key': options.idempotencyKey } : {}),
-    ...(options.headers as Record<string, string>),
-  };
-
-  const timeoutSignal =
-    typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
-      ? AbortSignal.timeout(15000)
-      : undefined;
-
-  const res = await fetch(`${baseUrl}${endpoint}`, {
-    ...options,
-    headers,
-    signal: options.signal || timeoutSignal,
-  });
-
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw {
-      code: errBody.code || 'API_ERROR',
-      message: errBody.detail || errBody.message || `Erreur HTTP ${res.status}`,
-      status: res.status,
-      details: errBody.errors,
-    } satisfies ApiError;
-  }
-
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  return (await res.json()) as T;
-}
-
-function createUuid(): string {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  return `evt-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-}
+export type { ApiError };
+export { resetDemoState };
 
 export interface CreateSaleInput {
   idempotencyKey: string;
@@ -246,6 +105,7 @@ export interface CreateProductInput {
   maxStock: number;
   initialStock: number;
   warehouseId: string;
+  imageUrl?: string;
 }
 
 export const apiClient = {
@@ -268,7 +128,7 @@ export const apiClient = {
       });
     }
 
-    const matched = demoDb.users.find(
+    const matched = getDemoDb().users.find(
       (u) => u.email.toLowerCase() === params.email.trim().toLowerCase() && u.isActive
     );
     if (!matched) {
@@ -286,42 +146,42 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Organization[]>('/organizations/');
     }
-    return demoDb.organizations;
+    return getDemoDb().organizations;
   },
 
   async getBranches(organizationId: string): Promise<Branch[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Branch[]>(`/branches/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.branches.filter((b) => b.organizationId === organizationId);
+    return getDemoDb().branches.filter((b) => b.organizationId === organizationId);
   },
 
   async getWarehouses(organizationId: string): Promise<Warehouse[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Warehouse[]>(`/warehouses/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.warehouses.filter((w) => w.organizationId === organizationId);
+    return getDemoDb().warehouses.filter((w) => w.organizationId === organizationId);
   },
 
   async getRegisters(organizationId: string): Promise<CashRegister[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<CashRegister[]>(`/registers/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.registers.filter((r) => r.organizationId === organizationId);
+    return getDemoDb().registers.filter((r) => r.organizationId === organizationId);
   },
 
   async getDevices(organizationId: string): Promise<Device[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Device[]>(`/devices/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.devices.filter((d) => d.organizationId === organizationId);
+    return getDemoDb().devices.filter((d) => d.organizationId === organizationId);
   },
 
   async getUsers(organizationId: string): Promise<User[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<User[]>(`/users/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.users.filter((u) => u.organizationId === organizationId);
+    return getDemoDb().users.filter((u) => u.organizationId === organizationId);
   },
 
   async getProducts(organizationId: string): Promise<Product[]> {
@@ -330,7 +190,7 @@ export const apiClient = {
       void offlineDb.cacheProducts(items);
       return items;
     }
-    const items = demoDb.products.filter((p) => p.organizationId === organizationId);
+    const items = getDemoDb().products.filter((p) => p.organizationId === organizationId);
     void offlineDb.cacheProducts(items);
     return items;
   },
@@ -339,14 +199,14 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Category[]>(`/categories/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.categories.filter((c) => c.organizationId === organizationId);
+    return getDemoDb().categories.filter((c) => c.organizationId === organizationId);
   },
 
   async getBrands(organizationId: string): Promise<Brand[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Brand[]>(`/brands/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.brands.filter((b) => b.organizationId === organizationId);
+    return getDemoDb().brands.filter((b) => b.organizationId === organizationId);
   },
 
   async getStockBalances(organizationId: string, branchId?: string): Promise<StockBalance[]> {
@@ -355,7 +215,7 @@ export const apiClient = {
       if (branchId) q.set('branch', branchId);
       return djangoFetch<StockBalance[]>(`/stock-balances/?${q.toString()}`);
     }
-    return demoDb.stockBalances.filter(
+    return getDemoDb().stockBalances.filter(
       (s) => s.organizationId === organizationId && (!branchId || s.branchId === branchId)
     );
   },
@@ -364,7 +224,7 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<StockMovement[]>(`/stock-movements/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.stockMovements
+    return getDemoDb().stockMovements
       .filter((m) => m.organizationId === organizationId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   },
@@ -373,14 +233,14 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Customer[]>(`/customers/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.customers.filter((c) => c.organizationId === organizationId);
+    return getDemoDb().customers.filter((c) => c.organizationId === organizationId);
   },
 
   async getSuppliers(organizationId: string): Promise<Supplier[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Supplier[]>(`/suppliers/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.suppliers.filter((s) => s.organizationId === organizationId);
+    return getDemoDb().suppliers.filter((s) => s.organizationId === organizationId);
   },
 
   async getSales(organizationId: string): Promise<Sale[]> {
@@ -389,7 +249,7 @@ export const apiClient = {
     }
     const localSales = await offlineDb.getLocalSales(organizationId);
     const mergedMap = new Map<string, Sale>();
-    for (const s of demoDb.sales.filter((x) => x.organizationId === organizationId)) {
+    for (const s of getDemoDb().sales.filter((x) => x.organizationId === organizationId)) {
       mergedMap.set(s.id, s);
     }
     for (const s of localSales) {
@@ -404,7 +264,7 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<RefundRecord[]>(`/refunds/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.refunds
+    return getDemoDb().refunds
       .filter((r) => r.organizationId === organizationId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   },
@@ -413,21 +273,21 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<ExchangeRate[]>(`/exchange-rates/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.exchangeRates.filter((r) => r.organizationId === organizationId);
+    return getDemoDb().exchangeRates.filter((r) => r.organizationId === organizationId);
   },
 
   async getCashSessions(organizationId: string): Promise<CashSession[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<CashSession[]>(`/cash-sessions/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.cashSessions.filter((s) => s.organizationId === organizationId);
+    return getDemoDb().cashSessions.filter((s) => s.organizationId === organizationId);
   },
 
   async getCashMovements(organizationId: string): Promise<CashMovement[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<CashMovement[]>(`/cash-movements/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.cashMovements
+    return getDemoDb().cashMovements
       .filter((m) => m.organizationId === organizationId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   },
@@ -436,63 +296,63 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<ExpenseRecord[]>(`/expenses/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.expenses.filter((e) => e.organizationId === organizationId);
+    return getDemoDb().expenses.filter((e) => e.organizationId === organizationId);
   },
 
   async getPurchaseOrders(organizationId: string): Promise<PurchaseOrder[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<PurchaseOrder[]>(`/purchase-orders/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.purchaseOrders.filter((p) => p.organizationId === organizationId);
+    return getDemoDb().purchaseOrders.filter((p) => p.organizationId === organizationId);
   },
 
   async getStockTransfers(organizationId: string): Promise<StockTransfer[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<StockTransfer[]>(`/stock-transfers/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.transfers.filter((t) => t.organizationId === organizationId);
+    return getDemoDb().transfers.filter((t) => t.organizationId === organizationId);
   },
 
   async getInventoryCounts(organizationId: string): Promise<InventoryCount[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<InventoryCount[]>(`/inventory-counts/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.counts.filter((c) => c.organizationId === organizationId);
+    return getDemoDb().counts.filter((c) => c.organizationId === organizationId);
   },
 
   async getAccounts(organizationId: string): Promise<AccountingAccount[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<AccountingAccount[]>(`/accounting/accounts/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.accounts.filter((a) => a.organizationId === organizationId);
+    return getDemoDb().accounts.filter((a) => a.organizationId === organizationId);
   },
 
   async getAccountingEntries(organizationId: string): Promise<AccountingEntry[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<AccountingEntry[]>(`/accounting/entries/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.accountingEntries.filter((e) => e.organizationId === organizationId);
+    return getDemoDb().accountingEntries.filter((e) => e.organizationId === organizationId);
   },
 
   async getPriceLists(organizationId: string): Promise<PriceList[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<PriceList[]>(`/price-lists/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.priceLists.filter((p) => p.organizationId === organizationId);
+    return getDemoDb().priceLists.filter((p) => p.organizationId === organizationId);
   },
 
   async getPromotions(organizationId: string): Promise<Promotion[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<Promotion[]>(`/promotions/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.promotions.filter((p) => p.organizationId === organizationId);
+    return getDemoDb().promotions.filter((p) => p.organizationId === organizationId);
   },
 
   async getAuditLogs(organizationId: string): Promise<AuditLog[]> {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<AuditLog[]>(`/audit-logs/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.auditLogs
+    return getDemoDb().auditLogs
       .filter((a) => a.organizationId === organizationId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   },
@@ -501,7 +361,7 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<AppNotification[]>(`/notifications/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.notifications.filter((n) => n.organizationId === organizationId);
+    return getDemoDb().notifications.filter((n) => n.organizationId === organizationId);
   },
 
   async getOutboxEvents(organizationId: string): Promise<SyncOutboxEvent[]> {
@@ -513,7 +373,7 @@ export const apiClient = {
     if (useAppStore.getState().apiMode !== 'demo') {
       return djangoFetch<SyncConflict[]>(`/sync/conflicts/?organization=${encodeURIComponent(organizationId)}`);
     }
-    return demoDb.conflicts.filter((c) => c.organizationId === organizationId);
+    return getDemoDb().conflicts.filter((c) => c.organizationId === organizationId);
   },
 
   // === MUTATIONS WITH SERVER-SIDE STYLE VALIDATION, IDEMPOTENCY & OUTBOX ===
@@ -529,8 +389,8 @@ export const apiClient = {
     }
 
     // 1. Idempotency check
-    if (demoDb.processedIdempotencyKeys.has(input.idempotencyKey)) {
-      const existing = demoDb.sales.find((s) => s.idempotencyKey === input.idempotencyKey);
+    if (getDemoDb().processedIdempotencyKeys.has(input.idempotencyKey)) {
+      const existing = getDemoDb().sales.find((s) => s.idempotencyKey === input.idempotencyKey);
       if (existing) return existing;
     }
 
@@ -538,11 +398,11 @@ export const apiClient = {
       throw { code: 'TENANT_ERROR', message: 'Isolation multi-société violée.', status: 403 } satisfies ApiError;
     }
 
-    const org = demoDb.organizations.find((o) => o.id === input.organizationId);
-    const branch = demoDb.branches.find(
+    const org = getDemoDb().organizations.find((o) => o.id === input.organizationId);
+    const branch = getDemoDb().branches.find(
       (b) => b.id === input.branchId && b.organizationId === input.organizationId
     );
-    const register = demoDb.registers.find(
+    const register = getDemoDb().registers.find(
       (r) =>
         r.id === input.registerId &&
         r.organizationId === input.organizationId &&
@@ -553,7 +413,7 @@ export const apiClient = {
     }
 
     const customer = input.customerId
-      ? demoDb.customers.find((c) => c.id === input.customerId && c.organizationId === org.id)
+      ? getDemoDb().customers.find((c) => c.id === input.customerId && c.organizationId === org.id)
       : undefined;
     if (input.customerId && !customer) {
       throw { code: 'TENANT_ERROR', message: 'Client introuvable dans cette société.', status: 403 } satisfies ApiError;
@@ -563,7 +423,7 @@ export const apiClient = {
       throw { code: 'EMPTY_CART', message: 'Le panier ne contient aucun article.', status: 400 } satisfies ApiError;
     }
 
-    const rates = demoDb.exchangeRates.filter((r) => r.organizationId === org.id);
+    const rates = getDemoDb().exchangeRates.filter((r) => r.organizationId === org.id);
     const txToBaseRate = findActiveRate(rates, input.currency, org.baseCurrency);
 
     // 2. Validate stock & prepare authoritative lines
@@ -582,7 +442,7 @@ export const apiClient = {
     }> = [];
 
     for (const line of input.items) {
-      const product = demoDb.products.find(
+      const product = getDemoDb().products.find(
         (p) => p.id === line.productId && p.organizationId === org.id
       );
       if (!product) {
@@ -593,7 +453,7 @@ export const apiClient = {
       }
 
       // Check branch stock across all warehouses belonging to this branch & organization
-      const branchRows = demoDb.stockBalances.filter(
+      const branchRows = getDemoDb().stockBalances.filter(
         (s) => s.productId === product.id && s.branchId === branch.id && s.organizationId === org.id
       );
       const available = branchRows.reduce((sum, r) => sum + r.quantityAvailable, 0);
@@ -652,7 +512,7 @@ export const apiClient = {
 
     const promoObj =
       canDiscount && input.promoCode
-        ? demoDb.promotions.find(
+        ? getDemoDb().promotions.find(
             (p) =>
               p.organizationId === org.id &&
               p.code.toUpperCase() === input.promoCode!.trim().toUpperCase()
@@ -764,7 +624,7 @@ export const apiClient = {
 
     const nowIso = new Date().toISOString();
     const saleId = createUuid();
-    const seqNum = demoDb.sales.length + 420;
+    const seqNum = getDemoDb().sales.length + 420;
     const receiptNumber = `FAC-${branch.code.split('-')[0]}-2026-${String(seqNum).padStart(4, '0')}`;
     const isOffline = !state.isOnline;
 
@@ -800,10 +660,10 @@ export const apiClient = {
 
     // 4. Atomic multi-warehouse branch stock deduction + immutable movement ledger
     for (const item of saleItems) {
-      const branchRows = demoDb.stockBalances.filter(
+      const branchRows = getDemoDb().stockBalances.filter(
         (s) => s.productId === item.productId && s.branchId === branch.id && s.organizationId === org.id
       );
-      const product = demoDb.products.find((p) => p.id === item.productId)!;
+      const product = getDemoDb().products.find((p) => p.id === item.productId)!;
       let remaining = item.quantity;
       for (const stockRow of branchRows) {
         if (remaining <= 0) break;
@@ -813,7 +673,7 @@ export const apiClient = {
         stockRow.quantityAvailable -= deduct;
         stockRow.updatedAt = nowIso;
         remaining -= deduct;
-        demoDb.stockMovements.unshift({
+        getDemoDb().stockMovements.unshift({
           id: createUuid(),
           organizationId: org.id,
           branchId: branch.id,
@@ -836,7 +696,7 @@ export const apiClient = {
     }
 
     // 5. Update cash session expected balances
-    const openSession = demoDb.cashSessions.find(
+    const openSession = getDemoDb().cashSessions.find(
       (s) => s.registerId === register.id && s.organizationId === org.id && s.status === 'OPEN'
     );
     if (openSession) {
@@ -846,7 +706,7 @@ export const apiClient = {
             openSession.expectedBalances[p.currency] || '0.00',
             p.amount
           );
-          demoDb.cashMovements.unshift({
+          getDemoDb().cashMovements.unshift({
             id: createUuid(),
             organizationId: org.id,
             branchId: branch.id,
@@ -864,11 +724,11 @@ export const apiClient = {
     }
 
     // 6. Audit Log & Outbox Event
-    demoDb.processedIdempotencyKeys.add(input.idempotencyKey);
-    demoDb.sales.unshift(newSale);
+    getDemoDb().processedIdempotencyKeys.add(input.idempotencyKey);
+    getDemoDb().sales.unshift(newSale);
     await offlineDb.saveLocalSale(newSale);
 
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-${saleId.slice(0, 8)}`,
       organizationId: org.id,
@@ -887,7 +747,7 @@ export const apiClient = {
     const outboxEvent: SyncOutboxEvent = {
       id: `out-${saleId}`,
       eventUuid: createUuid(),
-      sequenceNumber: ++demoDb.outboxSeq,
+      sequenceNumber: ++getDemoDb().outboxSeq,
       organizationId: org.id,
       branchId: branch.id,
       entityType: 'SALE',
@@ -928,7 +788,7 @@ export const apiClient = {
       throw { code: 'TENANT_ERROR', message: 'Isolation multi-société violée.', status: 403 } satisfies ApiError;
     }
 
-    const org = demoDb.organizations.find((o) => o.id === input.organizationId);
+    const org = getDemoDb().organizations.find((o) => o.id === input.organizationId);
     if (!org) {
       throw { code: 'TENANT_ERROR', message: 'Société invalide.', status: 403 } satisfies ApiError;
     }
@@ -947,53 +807,60 @@ export const apiClient = {
       throw { code: 'INVALID_STOCK_RULES', message: 'Seuils de stock incohérents (max >= min >= 0).', status: 400 } satisfies ApiError;
     }
 
-    const category = demoDb.categories.find(
+    const category = getDemoDb().categories.find(
       (c) => c.id === input.categoryId && c.organizationId === input.organizationId
     );
-    const brand = demoDb.brands.find(
+    const brand = getDemoDb().brands.find(
       (b) => b.id === input.brandId && b.organizationId === input.organizationId
     );
     const warehouse =
-      demoDb.warehouses.find((w) => w.id === input.warehouseId && w.organizationId === input.organizationId) ||
-      demoDb.warehouses.find((w) => w.organizationId === input.organizationId);
+      getDemoDb().warehouses.find((w) => w.id === input.warehouseId && w.organizationId === input.organizationId) ||
+      getDemoDb().warehouses.find((w) => w.organizationId === input.organizationId);
 
     if (
-      demoDb.products.some(
+      getDemoDb().products.some(
         (p) => p.organizationId === input.organizationId && p.sku.toLowerCase() === input.sku.trim().toLowerCase()
       )
     ) {
       throw { code: 'DUPLICATE_SKU', message: `Le SKU "${input.sku}" existe déjà dans cette société.`, status: 409 } satisfies ApiError;
     }
 
-    const nowIso = new Date().toISOString();
-    const product: Product = {
-      id: createUuid(),
-      organizationId: input.organizationId,
-      sku: input.sku.trim(),
-      barcode: input.barcode.trim(),
-      name: input.name.trim(),
-      description: input.description.trim(),
-      categoryId: category?.id || input.categoryId,
-      categoryName: category?.name || 'Général',
-      brandId: brand?.id || input.brandId,
-      brandName: brand?.name || 'Standard',
-      unitName: input.unitName.trim(),
-      basePrice: toDecimal(input.basePrice).toFixed(2),
-      costPrice: toDecimal(input.costPrice).toFixed(2),
-      taxRate: toDecimal(input.taxRate).toFixed(2),
-      currency: org.baseCurrency,
-      minStock: input.minStock,
-      maxStock: input.maxStock,
-      trackBatches: false,
-      trackSerials: false,
-      variants: [],
-      isActive: true,
-      version: 1,
-    };
-    demoDb.products.unshift(product);
+      if (input.imageUrl && !isValidImageUrlOrDataUrl(input.imageUrl)) {
+        throw { code: 'INVALID_IMAGE', message: 'Image produit invalide.', status: 400 } satisfies ApiError;
+      }
+
+      const nowIso = new Date().toISOString();
+      const product: Product = {
+        id: createUuid(),
+        organizationId: input.organizationId,
+        sku: input.sku.trim(),
+        barcode: input.barcode.trim(),
+        name: input.name.trim(),
+        description: input.description.trim(),
+        categoryId: category?.id || input.categoryId,
+        categoryName: category?.name || 'Général',
+        brandId: brand?.id || input.brandId,
+        brandName: brand?.name || 'Standard',
+        unitName: input.unitName.trim(),
+        basePrice: toDecimal(input.basePrice).toFixed(2),
+        costPrice: toDecimal(input.costPrice).toFixed(2),
+        taxRate: toDecimal(input.taxRate).toFixed(2),
+        currency: org.baseCurrency,
+        minStock: input.minStock,
+        maxStock: input.maxStock,
+        trackBatches: false,
+        trackSerials: false,
+        imageUrl: input.imageUrl?.trim() || undefined,
+        variants: [],
+        isActive: true,
+        version: 1,
+      };
+      getDemoDb().products.unshift(product);
+      if (category) category.productCount += 1;
+      if (brand) brand.productCount += 1;
 
     if (warehouse) {
-      demoDb.stockBalances.unshift({
+      getDemoDb().stockBalances.unshift({
         id: createUuid(),
         organizationId: input.organizationId,
         branchId: warehouse.branchId,
@@ -1007,7 +874,7 @@ export const apiClient = {
       });
     }
 
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-${product.id.slice(0, 8)}`,
       organizationId: input.organizationId,
@@ -1046,7 +913,7 @@ export const apiClient = {
     }
 
     const localSales = await offlineDb.getLocalSales(state.activeOrganizationId);
-    const demoSale = demoDb.sales.find((s) => s.id === params.saleId);
+    const demoSale = getDemoDb().sales.find((s) => s.id === params.saleId);
     const localSale = localSales.find((s) => s.id === params.saleId);
     const sale = demoSale || localSale;
 
@@ -1057,7 +924,7 @@ export const apiClient = {
       throw { code: 'SALE_VOIDED', message: 'Impossible de rembourser une facture annulée.', status: 409 } satisfies ApiError;
     }
 
-    const alreadyRefunded = demoDb.refunds
+    const alreadyRefunded = getDemoDb().refunds
       .filter((r) => r.saleId === sale.id)
       .reduce((acc, r) => addMoney(acc, r.refundAmount), '0.00');
     const remaining = subMoney(sale.grandTotal, alreadyRefunded);
@@ -1076,7 +943,7 @@ export const apiClient = {
 
     const refund: RefundRecord = {
       id: createUuid(),
-      refundNumber: `AVO-${sale.branchId.slice(3, 6).toUpperCase()}-2026-${String(demoDb.refunds.length + 20).padStart(4, '0')}`,
+      refundNumber: `AVO-${sale.branchId.slice(3, 6).toUpperCase()}-2026-${String(getDemoDb().refunds.length + 20).padStart(4, '0')}`,
       saleId: sale.id,
       receiptNumber: sale.receiptNumber,
       organizationId: sale.organizationId,
@@ -1090,7 +957,7 @@ export const apiClient = {
       createdAt: nowIso,
     };
 
-    demoDb.refunds.unshift(refund);
+    getDemoDb().refunds.unshift(refund);
     const newStatus: Sale['status'] =
       compareMoney(normalizedAmount, remaining) === 0 ? 'REFUNDED' : 'PARTIAL_REFUND';
     if (demoSale) demoSale.status = newStatus;
@@ -1098,7 +965,7 @@ export const apiClient = {
       await offlineDb.saveLocalSale({ ...localSale, status: newStatus });
     }
 
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-ref-${refund.id.slice(0, 6)}`,
       organizationId: sale.organizationId,
@@ -1118,7 +985,7 @@ export const apiClient = {
       await offlineDb.enqueueOutboxEvent({
         id: `out-ref-${refund.id}`,
         eventUuid: createUuid(),
-        sequenceNumber: ++demoDb.outboxSeq,
+        sequenceNumber: ++getDemoDb().outboxSeq,
         organizationId: sale.organizationId,
         branchId: sale.branchId,
         entityType: 'REFUND',
@@ -1163,7 +1030,7 @@ export const apiClient = {
       throw { code: 'REASON_REQUIRED', message: 'Veuillez indiquer un motif d’audit valide.', status: 400 } satisfies ApiError;
     }
 
-    const row = demoDb.stockBalances.find(
+    const row = getDemoDb().stockBalances.find(
       (b) => b.id === params.balanceId && b.organizationId === params.organizationId
     );
     if (!row) {
@@ -1173,13 +1040,13 @@ export const apiClient = {
       throw { code: 'NEGATIVE_STOCK', message: 'Ajustement refusé : le stock disponible ne peut pas devenir négatif.', status: 400 } satisfies ApiError;
     }
 
-    const product = demoDb.products.find((p) => p.id === row.productId)!;
+    const product = getDemoDb().products.find((p) => p.id === row.productId)!;
     const nowIso = new Date().toISOString();
     row.quantityOnHand += params.delta;
     row.quantityAvailable += params.delta;
     row.updatedAt = nowIso;
 
-    demoDb.stockMovements.unshift({
+    getDemoDb().stockMovements.unshift({
       id: createUuid(),
       organizationId: params.organizationId,
       branchId: row.branchId,
@@ -1199,7 +1066,7 @@ export const apiClient = {
       createdAt: nowIso,
     });
 
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-adj-${row.id.slice(0, 6)}`,
       organizationId: params.organizationId,
@@ -1248,7 +1115,7 @@ export const apiClient = {
       throw { code: 'INVALID_AMOUNT', message: 'Les fonds initiaux doivent être positifs ou nuls.', status: 400 } satisfies ApiError;
     }
 
-    const reg = demoDb.registers.find(
+    const reg = getDemoDb().registers.find(
       (r) => r.id === params.registerId && r.organizationId === params.organizationId
     );
     if (!reg) {
@@ -1258,7 +1125,7 @@ export const apiClient = {
       throw { code: 'ALREADY_OPEN', message: 'Cette caisse dispose déjà d’une session ouverte.', status: 409 } satisfies ApiError;
     }
 
-    const branch = demoDb.branches.find((b) => b.id === reg.branchId);
+    const branch = getDemoDb().branches.find((b) => b.id === reg.branchId);
     const nowIso = new Date().toISOString();
     const htg = toDecimal(rawHTG).toFixed(2);
     const usd = toDecimal(rawUSD).toFixed(2);
@@ -1278,12 +1145,12 @@ export const apiClient = {
       notes: params.notes,
     };
 
-    demoDb.cashSessions.unshift(session);
+    getDemoDb().cashSessions.unshift(session);
     reg.status = 'OPEN';
     reg.activeSessionId = session.id;
 
     if (toDecimal(htg).gt(0)) {
-      demoDb.cashMovements.unshift({
+      getDemoDb().cashMovements.unshift({
         id: createUuid(),
         organizationId: params.organizationId,
         branchId: reg.branchId,
@@ -1298,7 +1165,7 @@ export const apiClient = {
       });
     }
     if (toDecimal(usd).gt(0)) {
-      demoDb.cashMovements.unshift({
+      getDemoDb().cashMovements.unshift({
         id: createUuid(),
         organizationId: params.organizationId,
         branchId: reg.branchId,
@@ -1313,7 +1180,7 @@ export const apiClient = {
       });
     }
 
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-open-${session.id.slice(0, 6)}`,
       organizationId: params.organizationId,
@@ -1346,7 +1213,7 @@ export const apiClient = {
       });
     }
 
-    const session = demoDb.cashSessions.find(
+    const session = getDemoDb().cashSessions.find(
       (s) => s.id === params.sessionId && s.organizationId === state.activeOrganizationId
     );
     if (!session) {
@@ -1387,13 +1254,13 @@ export const apiClient = {
     };
     session.notes = params.notes;
 
-    const reg = demoDb.registers.find((r) => r.id === session.registerId);
+    const reg = getDemoDb().registers.find((r) => r.id === session.registerId);
     if (reg) {
       reg.status = 'CLOSED';
       reg.activeSessionId = undefined;
     }
 
-    demoDb.cashMovements.unshift({
+    getDemoDb().cashMovements.unshift({
       id: createUuid(),
       organizationId: session.organizationId,
       branchId: session.branchId,
@@ -1407,7 +1274,7 @@ export const apiClient = {
       createdAt: nowIso,
     });
 
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-close-${session.id.slice(0, 6)}`,
       organizationId: session.organizationId,
@@ -1456,7 +1323,7 @@ export const apiClient = {
         lastAttemptAt: nowIso,
       });
       if (evt.entityType === 'SALE') {
-        const sale = demoDb.sales.find((s) => s.id === evt.entityId);
+        const sale = getDemoDb().sales.find((s) => s.id === evt.entityId);
         if (sale) sale.syncStatus = 'SYNCHRONIZED';
         const localSales = await offlineDb.getLocalSales(organizationId);
         const localMatch = localSales.find((s) => s.id === evt.entityId);
@@ -1465,7 +1332,7 @@ export const apiClient = {
         }
       }
       if (evt.entityType === 'REFUND') {
-        const refund = demoDb.refunds.find((r) => r.id === evt.entityId);
+        const refund = getDemoDb().refunds.find((r) => r.id === evt.entityId);
         if (refund) refund.syncStatus = 'SYNCHRONIZED';
       }
     }
@@ -1484,7 +1351,7 @@ export const apiClient = {
       });
       return;
     }
-    const c = demoDb.conflicts.find(
+    const c = getDemoDb().conflicts.find(
       (x) => x.id === conflictId && x.organizationId === state.activeOrganizationId
     );
     if (!c) {
@@ -1499,7 +1366,7 @@ export const apiClient = {
       await djangoFetch(`/notifications/${encodeURIComponent(id)}/read/`, { method: 'POST' });
       return;
     }
-    const n = demoDb.notifications.find(
+    const n = getDemoDb().notifications.find(
       (x) => x.id === id && x.organizationId === state.activeOrganizationId
     );
     if (n) n.read = true;
@@ -1550,7 +1417,7 @@ export const apiClient = {
         status: 400,
       } satisfies ApiError;
     }
-    if (demoDb.organizations.some((o) => o.code.toLowerCase() === code.toLowerCase())) {
+    if (getDemoDb().organizations.some((o) => o.code.toLowerCase() === code.toLowerCase())) {
       throw {
         code: 'DUPLICATE_CODE',
         message: `Le code entreprise "${code}" existe déjà.`,
@@ -1581,7 +1448,7 @@ export const apiClient = {
       email: input.email?.trim() || '',
       isActive: true,
     };
-    demoDb.organizations.push(newOrg);
+    getDemoDb().organizations.push(newOrg);
 
     const branchId = `br-${code.toLowerCase()}-hq-${Date.now().toString().slice(-3)}`;
     const branchCity = input.initialBranchCity?.trim() || 'Port-au-Prince';
@@ -1598,10 +1465,10 @@ export const apiClient = {
       isMain: true,
       isActive: true,
     };
-    demoDb.branches.push(newBranch);
+    getDemoDb().branches.push(newBranch);
 
     const whId = `wh-${code.toLowerCase()}-01-${Date.now().toString().slice(-3)}`;
-    demoDb.warehouses.push({
+    getDemoDb().warehouses.push({
       id: whId,
       organizationId: orgId,
       branchId,
@@ -1613,7 +1480,7 @@ export const apiClient = {
 
     const regId = `reg-${code.toLowerCase()}-01-${Date.now().toString().slice(-3)}`;
     const deviceId = `POS-${code.slice(0, 4)}-01`;
-    demoDb.registers.push({
+    getDemoDb().registers.push({
       id: regId,
       organizationId: orgId,
       branchId,
@@ -1623,7 +1490,7 @@ export const apiClient = {
       deviceId,
     });
 
-    demoDb.devices.push({
+    getDemoDb().devices.push({
       id: `dev-${code.toLowerCase()}-01`,
       organizationId: orgId,
       branchId,
@@ -1636,14 +1503,14 @@ export const apiClient = {
       status: 'ONLINE',
     });
 
-    demoDb.categories.push({
+    getDemoDb().categories.push({
       id: `cat-${code.toLowerCase()}-gen`,
       organizationId: orgId,
       code: 'GEN',
       name: 'Général',
       productCount: 0,
     });
-    demoDb.brands.push({
+    getDemoDb().brands.push({
       id: `brd-${code.toLowerCase()}-std`,
       organizationId: orgId,
       name: name,
@@ -1651,7 +1518,7 @@ export const apiClient = {
       productCount: 0,
     });
 
-    demoDb.exchangeRates.push(
+    getDemoDb().exchangeRates.push(
       {
         id: createUuid(),
         organizationId: orgId,
@@ -1695,7 +1562,7 @@ export const apiClient = {
       { code: '6010', name: 'Achats & Frais Généraux', cls: 'EXPENSE' },
     ];
     for (const acct of baseChart) {
-      demoDb.accounts.push({
+      getDemoDb().accounts.push({
         id: createUuid(),
         organizationId: orgId,
         code: acct.code,
@@ -1706,7 +1573,7 @@ export const apiClient = {
       });
     }
 
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-org-${orgId.slice(0, 8)}`,
       organizationId: orgId,
@@ -1756,7 +1623,7 @@ export const apiClient = {
       throw { code: 'VALIDATION_ERROR', message: 'Code, nom et ville requis.', status: 400 } satisfies ApiError;
     }
     if (
-      demoDb.branches.some(
+      getDemoDb().branches.some(
         (b) => b.organizationId === input.organizationId && b.code.toLowerCase() === code.toLowerCase()
       )
     ) {
@@ -1776,8 +1643,8 @@ export const apiClient = {
       isMain: Boolean(input.isMain),
       isActive: true,
     };
-    demoDb.branches.push(branch);
-    demoDb.warehouses.push({
+    getDemoDb().branches.push(branch);
+    getDemoDb().warehouses.push({
       id: createUuid(),
       organizationId: input.organizationId,
       branchId,
@@ -1786,7 +1653,7 @@ export const apiClient = {
       type: 'RETAIL_FLOOR',
       isActive: true,
     });
-    demoDb.registers.push({
+    getDemoDb().registers.push({
       id: createUuid(),
       organizationId: input.organizationId,
       branchId,
@@ -1795,7 +1662,7 @@ export const apiClient = {
       status: 'CLOSED',
       deviceId: `POS-${code.slice(0, 6)}-01`,
     });
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-br-${branchId.slice(0, 8)}`,
       organizationId: input.organizationId,
@@ -1818,6 +1685,8 @@ export const apiClient = {
     code: string;
     name: string;
     parentId?: string;
+    description?: string;
+    imageUrl?: string;
   }): Promise<Category> {
     const state = useAppStore.getState();
     if (state.apiMode !== 'demo') {
@@ -1834,8 +1703,11 @@ export const apiClient = {
     if (!code || !name) {
       throw { code: 'VALIDATION_ERROR', message: 'Code et nom de catégorie requis.', status: 400 } satisfies ApiError;
     }
+    if (input.imageUrl && !isValidImageUrlOrDataUrl(input.imageUrl)) {
+      throw { code: 'INVALID_IMAGE', message: 'Image de catégorie invalide.', status: 400 } satisfies ApiError;
+    }
     if (
-      demoDb.categories.some(
+      getDemoDb().categories.some(
         (c) =>
           c.organizationId === input.organizationId &&
           (c.code.toLowerCase() === code.toLowerCase() || c.name.toLowerCase() === name.toLowerCase())
@@ -1849,10 +1721,13 @@ export const apiClient = {
       code,
       name,
       parentId: input.parentId || undefined,
+      description: input.description?.trim() || undefined,
+      imageUrl: input.imageUrl?.trim() || undefined,
       productCount: 0,
+      isActive: true,
     };
-    demoDb.categories.push(cat);
-    demoDb.auditLogs.unshift({
+    getDemoDb().categories.push(cat);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-cat-${cat.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -1873,6 +1748,7 @@ export const apiClient = {
     organizationId: string;
     name: string;
     country: string;
+    description?: string;
   }): Promise<Brand> {
     const state = useAppStore.getState();
     if (state.apiMode !== 'demo') {
@@ -1890,7 +1766,7 @@ export const apiClient = {
       throw { code: 'VALIDATION_ERROR', message: 'Nom de marque et pays requis.', status: 400 } satisfies ApiError;
     }
     if (
-      demoDb.brands.some(
+      getDemoDb().brands.some(
         (b) => b.organizationId === input.organizationId && b.name.toLowerCase() === name.toLowerCase()
       )
     ) {
@@ -1901,10 +1777,12 @@ export const apiClient = {
       organizationId: input.organizationId,
       name,
       country,
+      description: input.description?.trim() || undefined,
       productCount: 0,
+      isActive: true,
     };
-    demoDb.brands.push(brand);
-    demoDb.auditLogs.unshift({
+    getDemoDb().brands.push(brand);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-brd-${brand.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -1951,7 +1829,7 @@ export const apiClient = {
       throw { code: 'VALIDATION_ERROR', message: 'Une remise en pourcentage ne peut dépasser 90%.', status: 400 } satisfies ApiError;
     }
     if (
-      demoDb.promotions.some(
+      getDemoDb().promotions.some(
         (p) => p.organizationId === input.organizationId && p.code.toLowerCase() === code.toLowerCase()
       )
     ) {
@@ -1970,8 +1848,8 @@ export const apiClient = {
       validTo: input.validTo,
       isActive: true,
     };
-    demoDb.promotions.unshift(promo);
-    demoDb.auditLogs.unshift({
+    getDemoDb().promotions.unshift(promo);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-prm-${promo.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -1999,6 +1877,7 @@ export const apiClient = {
     creditLimit: string;
     currency: CurrencyCode;
     taxId?: string;
+    notes?: string;
   }): Promise<Customer> {
     const state = useAppStore.getState();
     if (state.apiMode !== 'demo') {
@@ -2018,9 +1897,9 @@ export const apiClient = {
     if (!isStrictFiniteNumeric(input.creditLimit) || toDecimal(input.creditLimit).lt(0)) {
       throw { code: 'INVALID_AMOUNT', message: 'Plafond de crédit invalide.', status: 400 } satisfies ApiError;
     }
-    const code = (input.code?.trim() || `CLI-${String(demoDb.customers.length + 101).padStart(3, '0')}`).toUpperCase();
+    const code = (input.code?.trim() || `CLI-${String(getDemoDb().customers.length + 101).padStart(3, '0')}`).toUpperCase();
     if (
-      demoDb.customers.some(
+      getDemoDb().customers.some(
         (c) => c.organizationId === input.organizationId && c.code.toLowerCase() === code.toLowerCase()
       )
     ) {
@@ -2041,10 +1920,11 @@ export const apiClient = {
       currency: input.currency,
       loyaltyPoints: 0,
       lastPurchaseAt: undefined,
+      notes: input.notes?.trim() || undefined,
       isActive: true,
     };
-    demoDb.customers.unshift(cust);
-    demoDb.auditLogs.unshift({
+    getDemoDb().customers.unshift(cust);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-cust-${cust.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -2068,9 +1948,12 @@ export const apiClient = {
     contactPerson: string;
     phone: string;
     email?: string;
+    address?: string;
+    taxId?: string;
     country: string;
     currency: CurrencyCode;
     paymentTermsDays: number;
+    notes?: string;
   }): Promise<Supplier> {
     const state = useAppStore.getState();
     if (state.apiMode !== 'demo') {
@@ -2088,7 +1971,7 @@ export const apiClient = {
       throw { code: 'VALIDATION_ERROR', message: 'Code et raison sociale fournisseur requis.', status: 400 } satisfies ApiError;
     }
     if (
-      demoDb.suppliers.some(
+      getDemoDb().suppliers.some(
         (s) => s.organizationId === input.organizationId && s.code.toLowerCase() === code.toLowerCase()
       )
     ) {
@@ -2102,14 +1985,17 @@ export const apiClient = {
       contactPerson: input.contactPerson.trim(),
       phone: input.phone.trim(),
       email: input.email?.trim() || '',
+      address: input.address?.trim() || undefined,
+      taxId: input.taxId?.trim() || undefined,
       country: input.country.trim(),
       currency: input.currency,
       paymentTermsDays: Math.max(0, Number(input.paymentTermsDays) || 30),
       currentBalance: '0.00',
+      notes: input.notes?.trim() || undefined,
       isActive: true,
     };
-    demoDb.suppliers.unshift(sup);
-    demoDb.auditLogs.unshift({
+    getDemoDb().suppliers.unshift(sup);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-sup-${sup.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -2137,7 +2023,7 @@ export const apiClient = {
     itemsCount: number;
   }): Promise<PurchaseOrder> {
     const state = useAppStore.getState();
-    const supplier = demoDb.suppliers.find((s) => s.id === input.supplierId);
+    const supplier = getDemoDb().suppliers.find((s) => s.id === input.supplierId);
     if (state.apiMode !== 'demo') {
       return djangoFetch<PurchaseOrder>('/purchase-orders/', {
         method: 'POST',
@@ -2159,7 +2045,7 @@ export const apiClient = {
     const nowIso = new Date().toISOString();
     const po: PurchaseOrder = {
       id: createUuid(),
-      poNumber: `BC-2026-${String(demoDb.purchaseOrders.length + 101).padStart(4, '0')}`,
+      poNumber: `BC-2026-${String(getDemoDb().purchaseOrders.length + 101).padStart(4, '0')}`,
       organizationId: input.organizationId,
       branchId: input.branchId,
       warehouseId: input.warehouseId,
@@ -2173,8 +2059,8 @@ export const apiClient = {
       createdBy: state.currentUser.fullName,
       createdAt: nowIso,
     };
-    demoDb.purchaseOrders.unshift(po);
-    demoDb.auditLogs.unshift({
+    getDemoDb().purchaseOrders.unshift(po);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-po-${po.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -2217,7 +2103,7 @@ export const apiClient = {
     const nowIso = new Date().toISOString();
     const tr: StockTransfer = {
       id: createUuid(),
-      transferNumber: `TRF-2026-${String(demoDb.transfers.length + 101).padStart(4, '0')}`,
+      transferNumber: `TRF-2026-${String(getDemoDb().transfers.length + 101).padStart(4, '0')}`,
       organizationId: input.organizationId,
       fromWarehouseName: input.fromWarehouseName,
       toWarehouseName: input.toWarehouseName,
@@ -2227,8 +2113,8 @@ export const apiClient = {
       initiatedBy: state.currentUser.fullName,
       createdAt: nowIso,
     };
-    demoDb.transfers.unshift(tr);
-    demoDb.auditLogs.unshift({
+    getDemoDb().transfers.unshift(tr);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-trf-${tr.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -2268,7 +2154,7 @@ export const apiClient = {
     const nowIso = new Date().toISOString();
     const cnt: InventoryCount = {
       id: createUuid(),
-      countNumber: `INV-2026-${String(demoDb.counts.length + 101).padStart(4, '0')}`,
+      countNumber: `INV-2026-${String(getDemoDb().counts.length + 101).padStart(4, '0')}`,
       organizationId: input.organizationId,
       warehouseName: input.warehouseName.trim(),
       scope: input.scope.trim(),
@@ -2278,8 +2164,8 @@ export const apiClient = {
       countedBy: state.currentUser.fullName,
       startedAt: nowIso,
     };
-    demoDb.counts.unshift(cnt);
-    demoDb.auditLogs.unshift({
+    getDemoDb().counts.unshift(cnt);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-cnt-${cnt.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -2320,8 +2206,8 @@ export const apiClient = {
     if (!input.description.trim() || !isStrictFiniteNumeric(input.amount) || toDecimal(input.amount).lte(0)) {
       throw { code: 'VALIDATION_ERROR', message: 'Libellé et montant positif requis.', status: 400 } satisfies ApiError;
     }
-    const org = demoDb.organizations.find((o) => o.id === input.organizationId);
-    const rates = demoDb.exchangeRates.filter((r) => r.organizationId === input.organizationId);
+    const org = getDemoDb().organizations.find((o) => o.id === input.organizationId);
+    const rates = getDemoDb().exchangeRates.filter((r) => r.organizationId === input.organizationId);
     const baseAmount = org
       ? convertCurrency(input.amount, input.currency, org.baseCurrency, rates).convertedAmount
       : toDecimal(input.amount).toFixed(2);
@@ -2331,7 +2217,7 @@ export const apiClient = {
       organizationId: input.organizationId,
       branchId: input.branchId,
       branchName: input.branchName,
-      reference: `DEP-2026-${String(demoDb.expenses.length + 101).padStart(4, '0')}`,
+      reference: `DEP-2026-${String(getDemoDb().expenses.length + 101).padStart(4, '0')}`,
       category: input.category.trim(),
       description: input.description.trim(),
       supplierName: input.supplierName?.trim() || undefined,
@@ -2342,8 +2228,8 @@ export const apiClient = {
       recordedBy: state.currentUser.fullName,
       expenseDate: input.expenseDate,
     };
-    demoDb.expenses.unshift(exp);
-    demoDb.auditLogs.unshift({
+    getDemoDb().expenses.unshift(exp);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-exp-${exp.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -2363,14 +2249,14 @@ export const apiClient = {
 
   getDemoLoginProfiles(): User[] {
     if (useAppStore.getState().apiMode !== 'demo') return [];
-    return demoDb.users.filter((u) => u.isActive);
+    return getDemoDb().users.filter((u) => u.isActive);
   },
 
   async createUser(input: {
     organizationId: string;
     fullName: string;
     email: string;
-    roleCode: RoleCode;
+    roleCode: RoleCode | string;
     branchIds: string[];
     defaultBranchId?: string;
     mfaEnabled?: boolean;
@@ -2391,7 +2277,8 @@ export const apiClient = {
     if (!state.currentUser.permissions.includes('admin.users')) {
       throw { code: 'FORBIDDEN', message: 'Permission admin.users requise.', status: 403 } satisfies ApiError;
     }
-    if (input.roleCode === 'SUPER_ADMIN' && state.currentUser.roleCode !== 'SUPER_ADMIN') {
+    const normalizedRole = String(input.roleCode).trim().toUpperCase();
+    if (normalizedRole === 'SUPER_ADMIN' && state.currentUser.roleCode !== 'SUPER_ADMIN') {
       throw {
         code: 'FORBIDDEN',
         message: 'Seul un Super Administrateur peut créer un compte Super Administrateur.',
@@ -2405,10 +2292,13 @@ export const apiClient = {
     if (!fullName || !emailRegex.test(email)) {
       throw { code: 'VALIDATION_ERROR', message: 'Nom complet et adresse e-mail valide requis.', status: 400 } satisfies ApiError;
     }
-    if (!(input.roleCode in ROLE_PERMISSION_MAP)) {
+    const customRoleDef = getDemoDb().roleDefinitions.find(
+      (r) => r.code.toUpperCase() === normalizedRole && (!r.organizationId || r.organizationId === input.organizationId)
+    );
+    if (!customRoleDef && !(normalizedRole in ROLE_PERMISSION_MAP)) {
       throw { code: 'INVALID_ROLE', message: 'Rôle RBAC inconnu.', status: 400 } satisfies ApiError;
     }
-    if (demoDb.users.some((u) => u.email.toLowerCase() === email)) {
+    if (getDemoDb().users.some((u) => u.email.toLowerCase() === email)) {
       throw { code: 'DUPLICATE_EMAIL', message: `Un compte avec l’adresse "${email}" existe déjà.`, status: 409 } satisfies ApiError;
     }
     if (input.invitationMode === 'PASSWORD' && (!input.password || input.password.length < 8)) {
@@ -2419,7 +2309,7 @@ export const apiClient = {
       } satisfies ApiError;
     }
 
-    const orgBranches = demoDb.branches.filter((b) => b.organizationId === input.organizationId);
+    const orgBranches = getDemoDb().branches.filter((b) => b.organizationId === input.organizationId);
     let validBranches = input.branchIds.filter((id) => orgBranches.some((b) => b.id === id));
     if (validBranches.length === 0 && orgBranches.length > 0) {
       validBranches = [orgBranches[0].id];
@@ -2450,16 +2340,16 @@ export const apiClient = {
       defaultBranchId,
       fullName,
       email,
-      roleCode: input.roleCode,
-      roleName: roleLabels[input.roleCode],
-      permissions: ROLE_PERMISSION_MAP[input.roleCode],
+      roleCode: customRoleDef ? customRoleDef.code : (normalizedRole as RoleCode),
+      roleName: customRoleDef ? customRoleDef.name : roleLabels[normalizedRole as RoleCode],
+      permissions: customRoleDef ? [...customRoleDef.permissions] : ROLE_PERMISSION_MAP[normalizedRole as RoleCode],
       mfaEnabled: Boolean(input.mfaEnabled),
       isActive: true,
       lastLoginAt: nowIso,
     };
 
-    demoDb.users.unshift(created);
-    demoDb.auditLogs.unshift({
+    getDemoDb().users.unshift(created);
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-usr-${userId.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -2508,12 +2398,12 @@ export const apiClient = {
     if (!input.isActive && input.userId === state.currentUser.id) {
       throw { code: 'SELF_LOCKOUT', message: 'Vous ne pouvez pas désactiver votre propre compte.', status: 400 } satisfies ApiError;
     }
-    const target = demoDb.users.find((u) => u.id === input.userId && u.organizationId === input.organizationId);
+    const target = getDemoDb().users.find((u) => u.id === input.userId && u.organizationId === input.organizationId);
     if (!target) {
       throw { code: 'NOT_FOUND', message: 'Utilisateur introuvable.', status: 404 } satisfies ApiError;
     }
     target.isActive = input.isActive;
-    demoDb.auditLogs.unshift({
+    getDemoDb().auditLogs.unshift({
       id: createUuid(),
       correlationId: `corr-usr-${target.id.slice(0, 6)}`,
       organizationId: input.organizationId,
@@ -2550,10 +2440,16 @@ export const apiClient = {
       } satisfies ApiError;
     }
     const prefix = input.inviteToken.split('-')[1] || '';
-    const matched = demoDb.users.find((u) => u.id.startsWith(prefix) && u.isActive);
+    const matched = getDemoDb().users.find((u) => u.id.startsWith(prefix) && u.isActive);
     if (!matched) {
       throw { code: 'EXPIRED_TOKEN', message: 'Invitation introuvable ou expirée.', status: 400 } satisfies ApiError;
     }
     return { user: matched, token: null };
   },
+  ...crudPhase1,
+  ...crudPhase2,
+  ...crudPhase3,
+  ...crudPhase4,
+  ...crudPhase5,
+  ...crudPhase6,
 };

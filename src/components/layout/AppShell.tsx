@@ -54,6 +54,7 @@ import { apiClient } from '@/src/services/apiClient';
 import { useAppStore } from '@/src/store/useAppStore';
 import { CreateOrganizationModal } from '@/src/components/ui/CreateOrganizationModal';
 import { ModalShell, OfflineIndicator } from '@/src/components/ui/SharedWidgets';
+import { ToastHost } from '@/src/components/ui/ToastHost';
 import type { PermissionCode, RoleCode, SupportedLanguage } from '@/src/types/domain';
 import { formatDateTime, formatMoney } from '@/src/utils/money';
 
@@ -1120,6 +1121,7 @@ export function AppShell() {
         open={createOrgOpen}
         onClose={() => setCreateOrgOpen(false)}
       />
+      <ToastHost />
     </div>
   );
 }

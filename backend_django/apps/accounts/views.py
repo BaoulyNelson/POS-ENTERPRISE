@@ -13,8 +13,9 @@ from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import User
 from apps.accounts.serializers import UserSerializer
-from apps.core.models import AuditLog, Branch, Organization, gen_id
+from apps.core.models import AuditLog, Branch, Organization, RoleDefinition, gen_id
 from apps.core.permissions import ROLE_PERMISSION_MAP, require_permission
+from apps.core.serializers import RoleDefinitionSerializer
 from apps.core.tenancy import get_scoped_organization
 
 ROLE_LABELS: dict[str, str] = {
@@ -138,7 +139,8 @@ def list_users(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    if role_code not in ROLE_PERMISSION_MAP:
+    custom_role = RoleDefinition.objects.filter(organization=org, code__iexact=role_code, is_active=True).first()
+    if not custom_role and role_code not in ROLE_PERMISSION_MAP:
         return Response(
             {'code': 'INVALID_ROLE', 'detail': 'Rôle RBAC inconnu.'},
             status=status.HTTP_400_BAD_REQUEST,
@@ -178,9 +180,9 @@ def list_users(request):
             organization=org,
             branch_ids=valid_branches,
             default_branch_id=default_branch_id,
-            role_code=role_code,
-            role_name=ROLE_LABELS.get(role_code, role_code),
-            permissions=ROLE_PERMISSION_MAP[role_code],
+            role_code=custom_role.code if custom_role else role_code,
+            role_name=custom_role.name if custom_role else ROLE_LABELS.get(role_code, role_code),
+            permissions=list(custom_role.permissions) if custom_role else ROLE_PERMISSION_MAP[role_code],
             mfa_enabled=mfa_enabled,
             is_active=True,
         )
@@ -228,18 +230,51 @@ def update_user(request, pk: str):
             )
         target.is_active = next_active
 
+    if 'fullName' in data:
+        fn = str(data.get('fullName', '')).strip()
+        if not fn:
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Nom complet requis.'}, status=status.HTTP_400_BAD_REQUEST)
+        target.full_name = fn
+
+    if 'email' in data:
+        em = str(data.get('email', '')).strip().lower()
+        try:
+            validate_email(em)
+        except DjangoValidationError:
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Adresse e-mail invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+        if User.objects.filter(email__iexact=em).exclude(id=target.id).exists():
+            return Response({'code': 'DUPLICATE_EMAIL', 'detail': f'L’adresse "{em}" existe déjà.'}, status=status.HTTP_409_CONFLICT)
+        target.email = em
+
     if 'roleCode' in data:
         role_code = str(data.get('roleCode', '')).strip().upper()
-        if role_code not in ROLE_PERMISSION_MAP:
-            return Response({'code': 'INVALID_ROLE', 'detail': 'Rôle RBAC inconnu.'}, status=status.HTTP_400_BAD_REQUEST)
         if role_code == 'SUPER_ADMIN' and getattr(request.user, 'role_code', '') != 'SUPER_ADMIN':
             return Response(
                 {'code': 'FORBIDDEN', 'detail': 'Élévation vers Super Administrateur refusée.'},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        target.role_code = role_code
-        target.role_name = ROLE_LABELS.get(role_code, role_code)
-        target.permissions = ROLE_PERMISSION_MAP[role_code]
+        custom_role = RoleDefinition.objects.filter(organization=org, code__iexact=role_code, is_active=True).first()
+        if custom_role:
+            target.role_code = custom_role.code
+            target.role_name = custom_role.name
+            target.permissions = list(custom_role.permissions)
+        elif role_code in ROLE_PERMISSION_MAP:
+            target.role_code = role_code
+            target.role_name = ROLE_LABELS.get(role_code, role_code)
+            target.permissions = ROLE_PERMISSION_MAP[role_code]
+        else:
+            return Response({'code': 'INVALID_ROLE', 'detail': 'Rôle RBAC inconnu.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    if 'branchIds' in data:
+        raw_branches = data.get('branchIds') or []
+        valid = list(Branch.objects.filter(organization=org, id__in=raw_branches).values_list('id', flat=True))
+        if not valid:
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Sélectionnez au moins une succursale.'}, status=status.HTTP_400_BAD_REQUEST)
+        target.branch_ids = valid
+        req_default = str(data.get('defaultBranchId') or '').strip()
+        target.default_branch_id = req_default if req_default in valid else valid[0]
+    elif 'defaultBranchId' in data and str(data['defaultBranchId']).strip() in (target.branch_ids or []):
+        target.default_branch_id = str(data['defaultBranchId']).strip()
 
     if 'mfaEnabled' in data:
         target.mfa_enabled = bool(data.get('mfaEnabled'))
@@ -255,9 +290,88 @@ def update_user(request, pk: str):
         action='USER_UPDATED',
         entity='User',
         entity_id=target.email,
-        new_state=f'role={target.role_code} active={target.is_active}',
+        new_state=f'{target.full_name} role={target.role_code} active={target.is_active}',
     )
     return Response(UserSerializer(target).data)
+
+
+def _ensure_system_roles_for_org(org):
+    for code, perms in ROLE_PERMISSION_MAP.items():
+        RoleDefinition.objects.get_or_create(
+            organization=org,
+            code=code,
+            defaults={
+                'id': f'role-{org.id}-{code.lower()}',
+                'name': ROLE_LABELS.get(code, code),
+                'description': f'Rôle système {code}',
+                'permissions': list(perms),
+                'is_system': True,
+                'is_active': True,
+            },
+        )
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([require_permission('admin.users')])
+def roles_collection(request):
+    if request.method == 'GET':
+        org = get_scoped_organization(request)
+        _ensure_system_roles_for_org(org)
+        return Response(RoleDefinitionSerializer(RoleDefinition.objects.filter(organization=org), many=True).data)
+
+    data = request.data
+    org = get_scoped_organization(request, data.get('organizationId'))
+    _ensure_system_roles_for_org(org)
+    code = str(data.get('code', '')).strip().upper().replace(' ', '_')
+    name = str(data.get('name', '')).strip()
+    perms = list(dict.fromkeys([str(p).strip() for p in (data.get('permissions') or []) if str(p).strip()]))
+    if not code or not name or not perms:
+        return Response({'code': 'VALIDATION_ERROR', 'detail': 'Code, nom et permissions requis.'}, status=status.HTTP_400_BAD_REQUEST)
+    if RoleDefinition.objects.filter(organization=org, code__iexact=code).exists():
+        return Response({'code': 'DUPLICATE_ROLE', 'detail': f'Le rôle "{code}" existe déjà.'}, status=status.HTTP_409_CONFLICT)
+    role = RoleDefinition.objects.create(
+        id=gen_id('role'),
+        organization=org,
+        code=code,
+        name=name,
+        description=str(data.get('description') or '').strip() or None,
+        permissions=perms,
+        is_system=False,
+        is_active=True,
+    )
+    return Response(RoleDefinitionSerializer(role).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['PATCH', 'DELETE'])
+@permission_classes([require_permission('admin.users')])
+def role_detail(request, pk: str):
+    org = get_scoped_organization(request, request.data.get('organizationId') if request.method == 'PATCH' else None)
+    role = RoleDefinition.objects.filter(id=pk, organization=org).first()
+    if not role:
+        return Response({'code': 'NOT_FOUND', 'detail': 'Rôle introuvable.'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'DELETE':
+        if role.is_system:
+            return Response({'code': 'SYSTEM_ROLE_LOCKED', 'detail': 'Un rôle système ne peut pas être supprimé.'}, status=status.HTTP_409_CONFLICT)
+        if User.objects.filter(organization=org, role_code=role.code).exists():
+            return Response({'code': 'ROLE_IN_USE', 'detail': 'Des utilisateurs utilisent encore ce rôle.'}, status=status.HTTP_409_CONFLICT)
+        role.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    if role.code == 'SUPER_ADMIN' and getattr(request.user, 'role_code', '') != 'SUPER_ADMIN':
+        return Response({'code': 'FORBIDDEN', 'detail': 'Modification réservée au Super Admin.'}, status=status.HTTP_403_FORBIDDEN)
+    data = request.data
+    if 'name' in data and str(data['name']).strip():
+        role.name = str(data['name']).strip()
+    if 'description' in data:
+        role.description = str(data['description'] or '').strip() or None
+    if 'permissions' in data:
+        perms = list(dict.fromkeys([str(p).strip() for p in (data.get('permissions') or []) if str(p).strip()]))
+        if not perms:
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Au moins une permission requise.'}, status=status.HTTP_400_BAD_REQUEST)
+        role.permissions = perms
+        User.objects.filter(organization=org, role_code=role.code).update(permissions=perms, role_name=role.name)
+    role.save()
+    return Response(RoleDefinitionSerializer(role).data)
 
 
 @api_view(['POST'])

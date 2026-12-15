@@ -35,6 +35,7 @@ import {
   PaymentsPage,
 } from '@/src/pages/CustomerFinancePages';
 import { DashboardPage } from '@/src/pages/DashboardPage';
+import { SupplierDetailPage, WarehouseDetailPage } from '@/src/pages/DetailPages';
 import {
   GoodsReceivingPage,
   InventoryCountsPage,
@@ -145,11 +146,13 @@ export default function App() {
               <Route path="/inventory" element={<StockOverviewPage />} />
               <Route path="/inventory/movements" element={<StockMovementsPage />} />
               <Route path="/warehouses" element={<WarehousesPage />} />
+              <Route path="/warehouses/:id" element={<WarehouseDetailPage />} />
               <Route path="/transfers" element={<StockTransfersPage />} />
               <Route path="/counts" element={<InventoryCountsPage />} />
               <Route path="/purchasing" element={<PurchaseOrdersPage />} />
               <Route path="/receiving" element={<GoodsReceivingPage />} />
               <Route path="/suppliers" element={<SuppliersPage />} />
+              <Route path="/suppliers/:id" element={<SupplierDetailPage />} />
 
               <Route path="/customers" element={<CustomersPage />} />
               <Route path="/customers/:id" element={<CustomerStatementPage />} />

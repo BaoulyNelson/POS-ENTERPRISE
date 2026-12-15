@@ -74,6 +74,7 @@ class CashRegister(models.Model):
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='CLOSED')
     active_session_id = models.CharField(max_length=64, blank=True, null=True)
     device_id = models.CharField(max_length=64, blank=True)
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         unique_together = ('organization', 'code')
@@ -137,3 +138,18 @@ class AppNotification(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class RoleDefinition(models.Model):
+    id = models.CharField(max_length=64, primary_key=True)
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='role_definitions', null=True, blank=True)
+    code = models.CharField(max_length=64)
+    name = models.CharField(max_length=120)
+    description = models.TextField(blank=True, null=True)
+    permissions = models.JSONField(default=list)
+    is_system = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        unique_together = ('organization', 'code')
+

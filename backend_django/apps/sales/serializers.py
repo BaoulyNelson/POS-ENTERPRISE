@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from apps.sales.models import Customer, PaymentEntry, RefundRecord, Sale, SaleItem
+from apps.sales.models import Customer, CustomerPayment, PaymentEntry, RefundRecord, Sale, SaleItem
 
 
 class CustomerSerializer(serializers.ModelSerializer):
@@ -17,7 +17,25 @@ class CustomerSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'organizationId', 'code', 'name', 'type', 'phone', 'email',
             'address', 'taxId', 'creditLimit', 'currentBalance', 'currency',
-            'loyaltyPoints', 'lastPurchaseAt', 'isActive',
+            'loyaltyPoints', 'lastPurchaseAt', 'notes', 'isActive',
+        ]
+
+
+class CustomerPaymentSerializer(serializers.ModelSerializer):
+    organizationId = serializers.CharField(source='organization_id')
+    customerId = serializers.CharField(source='customer_id')
+    customerName = serializers.CharField(source='customer_name')
+    paymentNumber = serializers.CharField(source='payment_number')
+    amountInCustomerCurrency = serializers.DecimalField(source='amount_in_customer_currency', max_digits=14, decimal_places=2)
+    recordedBy = serializers.CharField(source='recorded_by')
+    createdAt = serializers.DateTimeField(source='created_at')
+
+    class Meta:
+        model = CustomerPayment
+        fields = [
+            'id', 'organizationId', 'customerId', 'customerName', 'paymentNumber',
+            'amount', 'currency', 'amountInCustomerCurrency', 'method',
+            'reference', 'notes', 'recordedBy', 'createdAt',
         ]
 
 

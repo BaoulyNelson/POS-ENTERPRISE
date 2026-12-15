@@ -26,8 +26,9 @@ from apps.finance.models import (
     ExchangeRate,
 )
 from apps.inventory.models import StockBalance, StockMovement
-from apps.sales.models import Customer, PaymentEntry, RefundRecord, Sale, SaleItem
+from apps.sales.models import Customer, CustomerPayment, PaymentEntry, RefundRecord, Sale, SaleItem
 from apps.sales.serializers import (
+    CustomerPaymentSerializer,
     CustomerSerializer,
     RefundRecordSerializer,
     SaleSerializer,
@@ -47,19 +48,197 @@ def customers_collection(request):
     if not has_app_permission(request.user, 'customers.credit'):
         return _error('FORBIDDEN', 'Permission customers.credit requise.', status.HTTP_403_FORBIDDEN)
     org = get_scoped_organization(request, request.data.get('organizationId'))
+    name = str(request.data.get('name', '')).strip()
+    phone = str(request.data.get('phone', '')).strip()
+    if not name or not phone:
+        return _error('VALIDATION_ERROR', 'Nom et téléphone du client requis.', status.HTTP_400_BAD_REQUEST)
+    credit_limit = to_decimal(request.data.get('creditLimit', '0'))
+    if credit_limit < 0:
+        return _error('INVALID_AMOUNT', 'Plafond de crédit invalide.', status.HTTP_400_BAD_REQUEST)
+    code = str(request.data.get('code') or f"CLI-{timezone.now().strftime('%H%M%S')}").strip().upper()
+    if Customer.objects.filter(organization=org, code__iexact=code).exists():
+        return _error('DUPLICATE_CODE', f'Le code client "{code}" existe déjà.', status.HTTP_409_CONFLICT)
     cust = Customer.objects.create(
         id=gen_id('cust'),
         organization=org,
-        code=str(request.data.get('code', f"CLI-{timezone.now().strftime('%H%M%S')}")).strip().upper(),
-        name=str(request.data.get('name', '')).strip(),
+        code=code,
+        name=name,
         type=request.data.get('type', 'RETAIL'),
-        phone=str(request.data.get('phone', '')).strip(),
+        phone=phone,
         email=str(request.data.get('email', '')).strip(),
         address=str(request.data.get('address', '')).strip(),
-        credit_limit=fmt2(request.data.get('creditLimit', '0')),
+        tax_id=str(request.data.get('taxId', '')).strip() or None,
+        credit_limit=fmt2(credit_limit),
         currency=request.data.get('currency', org.base_currency),
+        notes=str(request.data.get('notes', '')).strip(),
+    )
+    AuditLog.objects.create(
+        id=gen_id('aud'),
+        correlation_id=f'corr-cust-{cust.id[:8]}',
+        organization=org,
+        branch_id=request.headers.get('X-Branch-ID') or '',
+        device_id='BO-ADMIN',
+        user_id=request.user.id,
+        user_name=request.user.full_name,
+        action='CUSTOMER_CREATED',
+        entity='Customer',
+        entity_id=cust.code,
+        new_state=f'{cust.name} ({cust.type})',
     )
     return Response(CustomerSerializer(cust).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['GET', 'PATCH', 'DELETE'])
+@permission_classes([require_permission('customers.view')])
+def customer_detail(request, pk: str):
+    org = get_scoped_organization(request)
+    cust = Customer.objects.filter(id=pk, organization=org).first()
+    if not cust:
+        return _error('NOT_FOUND', 'Client introuvable dans cette société.', status.HTTP_404_NOT_FOUND)
+
+    if request.method == 'GET':
+        return Response(CustomerSerializer(cust).data)
+
+    if not has_app_permission(request.user, 'customers.credit'):
+        return _error('FORBIDDEN', 'Permission customers.credit requise.', status.HTTP_403_FORBIDDEN)
+
+    if request.method == 'DELETE':
+        if to_decimal(cust.current_balance) > 0:
+            return _error('OPEN_BALANCE', 'Impossible d’archiver un client avec un solde dû.', status.HTTP_409_CONFLICT)
+        cust.is_active = False
+        cust.save(update_fields=['is_active'])
+        return Response(CustomerSerializer(cust).data)
+
+    data = request.data
+    next_name = str(data.get('name', cust.name)).strip()
+    next_phone = str(data.get('phone', cust.phone)).strip()
+    if not next_name or not next_phone:
+        return _error('VALIDATION_ERROR', 'Nom et téléphone requis.', status.HTTP_400_BAD_REQUEST)
+    credit_limit = to_decimal(data.get('creditLimit', cust.credit_limit))
+    if credit_limit < 0:
+        return _error('INVALID_AMOUNT', 'Plafond de crédit invalide.', status.HTTP_400_BAD_REQUEST)
+    if data.get('isActive') is False and to_decimal(cust.current_balance) > 0:
+        return _error('OPEN_BALANCE', 'Impossible d’archiver un client avec un solde dû.', status.HTTP_409_CONFLICT)
+
+    cust.name = next_name
+    cust.type = data.get('type', cust.type)
+    cust.phone = next_phone
+    if 'email' in data:
+        cust.email = str(data.get('email') or '').strip()
+    if 'address' in data:
+        cust.address = str(data.get('address') or '').strip()
+    if 'taxId' in data:
+        cust.tax_id = str(data.get('taxId') or '').strip() or None
+    cust.credit_limit = fmt2(credit_limit)
+    if 'notes' in data:
+        cust.notes = str(data.get('notes') or '').strip()
+    if 'isActive' in data:
+        cust.is_active = bool(data.get('isActive'))
+    cust.save()
+    AuditLog.objects.create(
+        id=gen_id('aud'),
+        correlation_id=f'corr-cust-{cust.id[:8]}',
+        organization=org,
+        branch_id=request.headers.get('X-Branch-ID') or '',
+        device_id='BO-ADMIN',
+        user_id=request.user.id,
+        user_name=request.user.full_name,
+        action='CUSTOMER_UPDATED',
+        entity='Customer',
+        entity_id=cust.code,
+        new_state=f'{cust.name} · active={cust.is_active}',
+    )
+    return Response(CustomerSerializer(cust).data)
+
+
+@api_view(['GET'])
+@permission_classes([require_permission('customers.view')])
+def customer_payments_all(request):
+    org = get_scoped_organization(request)
+    return Response(CustomerPaymentSerializer(CustomerPayment.objects.filter(organization=org), many=True).data)
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([require_permission('customers.view')])
+def customer_payments(request, pk: str):
+    org = get_scoped_organization(request)
+    if request.method == 'GET':
+        return Response(CustomerPaymentSerializer(CustomerPayment.objects.filter(organization=org, customer_id=pk), many=True).data)
+
+    if not has_app_permission(request.user, 'customers.credit'):
+        return _error('FORBIDDEN', 'Permission customers.credit requise.', status.HTTP_403_FORBIDDEN)
+
+    amt = to_decimal(request.data.get('amount', '0'))
+    if amt <= 0:
+        return _error('INVALID_AMOUNT', 'Le montant doit être strictement positif.', status.HTTP_400_BAD_REQUEST)
+
+    pay_currency = request.data.get('currency') or org.base_currency
+    method = request.data.get('method') or 'CASH'
+    rates = list(ExchangeRate.objects.filter(organization=org, is_active=True))
+
+    with transaction.atomic():
+        cust = Customer.objects.select_for_update().filter(id=pk, organization=org).first()
+        if not cust:
+            return _error('NOT_FOUND', 'Client introuvable.', status.HTTP_404_NOT_FOUND)
+        in_cust_curr, _ = convert_currency(amt, pay_currency, cust.currency, rates)
+        if in_cust_curr > to_decimal(cust.current_balance):
+            return _error('OVERPAYMENT', f'Règlement ({in_cust_curr} {cust.currency}) supérieur à la créance.', status.HTTP_400_BAD_REQUEST)
+
+        prev_balance = cust.current_balance
+        cust.current_balance = q2(to_decimal(cust.current_balance) - in_cust_curr)
+        cust.save(update_fields=['current_balance'])
+
+        seq = CustomerPayment.objects.filter(organization=org).count() + 101
+        payment = CustomerPayment.objects.create(
+            id=gen_id('cpay'),
+            organization=org,
+            customer=cust,
+            customer_name=cust.name,
+            payment_number=f'REG-CLI-{seq:04d}',
+            amount=q2(amt),
+            currency=pay_currency,
+            amount_in_customer_currency=in_cust_curr,
+            method=method,
+            reference=str(request.data.get('reference') or '').strip() or None,
+            notes=str(request.data.get('notes') or '').strip(),
+            recorded_by=request.user.full_name,
+        )
+
+        base_amt, _ = convert_currency(amt, pay_currency, org.base_currency, rates)
+        now = timezone.now()
+        entry = AccountingEntry.objects.create(
+            id=gen_id('ae'),
+            entry_number=f'ECR-REG-{now.year}-{seq:04d}',
+            organization=org,
+            journal_code='J-TRS',
+            reference=payment.payment_number,
+            description=f'Encaissement créance client — {cust.name}',
+            currency=org.base_currency,
+            total_debit=base_amt,
+            total_credit=base_amt,
+            status='POSTED',
+            posted_at=now,
+            posted_by=request.user.full_name,
+        )
+        AccountingEntryLine.objects.create(entry=entry, account_code='5711', account_name=f'Trésorerie ({method})', debit=base_amt, credit=Decimal('0.00'))
+        AccountingEntryLine.objects.create(entry=entry, account_code='4110', account_name='Clients & Créances', debit=Decimal('0.00'), credit=base_amt)
+
+        AuditLog.objects.create(
+            id=gen_id('aud'),
+            correlation_id=f'corr-cpay-{payment.id[:8]}',
+            organization=org,
+            branch_id=request.headers.get('X-Branch-ID') or '',
+            device_id='BO-ADMIN',
+            user_id=request.user.id,
+            user_name=request.user.full_name,
+            action='CUSTOMER_PAYMENT_RECORDED',
+            entity='CustomerPayment',
+            entity_id=payment.payment_number,
+            previous_state=f'{prev_balance} {cust.currency}',
+            new_state=f'{cust.current_balance} {cust.currency}',
+        )
+
+    return Response(CustomerPaymentSerializer(payment).data, status=status.HTTP_201_CREATED)
 
 
 @api_view(['GET', 'POST'])
@@ -491,3 +670,152 @@ def refunds_collection(request):
         )
 
     return Response(RefundRecordSerializer(refund).data, status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@permission_classes([require_permission('sales.refund')])
+def void_sale(request, pk: str):
+    org = get_scoped_organization(request, request.data.get('organizationId'))
+    reason = str(request.data.get('reason', '')).strip()
+    if len(reason) < 3:
+        return _error('REASON_REQUIRED', 'Un motif d’annulation d’au moins 3 caractères est obligatoire.', status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        sale = (
+            Sale.objects.select_for_update()
+            .prefetch_related('items', 'payments')
+            .filter(id=pk, organization=org)
+            .first()
+        )
+        if not sale:
+            return _error('NOT_FOUND', 'Facture introuvable dans cette société.', status.HTTP_404_NOT_FOUND)
+        if sale.status == 'VOIDED':
+            return _error('ALREADY_VOIDED', 'Cette facture est déjà annulée.', status.HTTP_409_CONFLICT)
+        if sale.status in ('REFUNDED', 'PARTIAL_REFUND') or RefundRecord.objects.filter(sale=sale).exists():
+            return _error(
+                'HAS_REFUNDS',
+                'Impossible d’annuler une vente ayant déjà fait l’objet d’un avoir ou remboursement.',
+                status.HTTP_409_CONFLICT,
+            )
+
+        now = timezone.now()
+        sale.status = 'VOIDED'
+        sale.save(update_fields=['status'])
+
+        for item in sale.items.all():
+            bal = (
+                StockBalance.objects.select_for_update()
+                .select_related('warehouse')
+                .filter(organization=org, branch_id=sale.branch_id, product_id=item.product_id)
+                .order_by('id')
+                .first()
+            )
+            prod = Product.objects.filter(id=item.product_id, organization=org).first()
+            if bal:
+                bal.quantity_on_hand = F('quantity_on_hand') + item.quantity
+                bal.quantity_available = F('quantity_available') + item.quantity
+                bal.save(update_fields=['quantity_on_hand', 'quantity_available', 'updated_at'])
+                bal.refresh_from_db()
+                StockMovement.objects.create(
+                    id=gen_id('sm'),
+                    organization=org,
+                    branch_id=sale.branch_id,
+                    warehouse_id=bal.warehouse_id,
+                    warehouse_name=bal.warehouse.name,
+                    product_id=item.product_id,
+                    product_name=prod.name if prod else item.name,
+                    sku=item.sku,
+                    movement_type='ADJUSTMENT_IN',
+                    quantity_delta=item.quantity,
+                    balance_after=bal.quantity_on_hand,
+                    unit_cost=prod.cost_price if prod else item.unit_price,
+                    currency=prod.currency if prod else sale.base_currency,
+                    reference_type='SALE',
+                    reference_code=sale.receipt_number,
+                    reason=f'Annulation facture : {reason}',
+                    performed_by=request.user.full_name,
+                )
+
+        rates = list(ExchangeRate.objects.filter(organization=org, is_active=True))
+        if sale.customer_id:
+            cust = Customer.objects.select_for_update().filter(id=sale.customer_id, organization=org).first()
+            if cust:
+                credit_paid = Decimal('0.00')
+                for p in sale.payments.all():
+                    if p.method == 'CUSTOMER_CREDIT':
+                        c_amt, _ = convert_currency(p.amount, p.currency, cust.currency, rates)
+                        credit_paid += c_amt
+                if credit_paid > 0:
+                    cust.current_balance = max(Decimal('0.00'), q2(to_decimal(cust.current_balance) - credit_paid))
+                    cust.save(update_fields=['current_balance'])
+
+        open_session = (
+            CashSession.objects.select_for_update()
+            .filter(organization=org, register_id=sale.register_id, status='OPEN')
+            .first()
+        )
+        if open_session:
+            for p in sale.payments.all():
+                if p.method in ('CASH', 'MONCASH', 'NATCASH'):
+                    balances = dict(open_session.expected_balances or {})
+                    curr_val = to_decimal(balances.get(p.currency, '0.00'))
+                    balances[p.currency] = fmt2(max(Decimal('0.00'), curr_val - to_decimal(p.amount)))
+                    open_session.expected_balances = balances
+                    open_session.save(update_fields=['expected_balances'])
+                    CashMovement.objects.create(
+                        id=gen_id('cm'),
+                        organization=org,
+                        branch_id=sale.branch_id,
+                        session=open_session,
+                        register_name=open_session.register_name,
+                        type='REFUND_OUT',
+                        currency=p.currency,
+                        amount=p.amount,
+                        reason=f"Annulation {sale.receipt_number} ({p.method}) : {reason}",
+                        performed_by=request.user.full_name,
+                    )
+
+        base_total = to_decimal(sale.base_grand_total)
+        tax_in_base, _ = convert_currency(sale.total_tax, sale.currency, sale.base_currency, rates)
+        net_in_base = max(Decimal('0.00'), q2(base_total - tax_in_base))
+        eff_tax = q2(base_total - net_in_base)
+        seq = AccountingEntry.objects.filter(organization=org).count() + 101
+        rev_entry = AccountingEntry.objects.create(
+            id=gen_id('ae'),
+            entry_number=f'ECR-ANN-{now.year}-{seq:04d}',
+            organization=org,
+            journal_code='J-VTE',
+            reference=sale.receipt_number,
+            description=f'Contre-passation annulation facture {sale.receipt_number} — {reason}',
+            currency=sale.base_currency,
+            total_debit=base_total,
+            total_credit=base_total,
+            status='REVERSED',
+            posted_at=now,
+            posted_by=request.user.full_name,
+        )
+        AccountingEntryLine.objects.create(entry=rev_entry, account_code='401000', account_name='Ventes de Marchandises (Annulation)', debit=net_in_base, credit=Decimal('0.00'))
+        if eff_tax > 0:
+            AccountingEntryLine.objects.create(entry=rev_entry, account_code='241000', account_name='TCA Collectée (Annulation)', debit=eff_tax, credit=Decimal('0.00'))
+        AccountingEntryLine.objects.create(entry=rev_entry, account_code='101100', account_name=f'Encaissements / Créances ({sale.base_currency})', debit=Decimal('0.00'), credit=base_total)
+
+        AuditLog.objects.create(
+            id=gen_id('aud'),
+            correlation_id=f'corr-void-{sale.id[:8]}',
+            organization=org,
+            branch_id=sale.branch_id,
+            branch_name=sale.branch_name,
+            device_id='POS-ADMIN',
+            user_id=request.user.id,
+            user_name=request.user.full_name,
+            action='SALE_VOIDED',
+            entity='Sale',
+            entity_id=sale.receipt_number,
+            previous_state='COMPLETED',
+            new_state='VOIDED',
+            reason=reason,
+        )
+
+    sale.refresh_from_db()
+    return Response(SaleSerializer(sale).data)
+

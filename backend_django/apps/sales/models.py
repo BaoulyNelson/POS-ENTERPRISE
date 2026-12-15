@@ -18,7 +18,27 @@ class Customer(models.Model):
     currency = models.CharField(max_length=8, default='HTG')
     loyalty_points = models.IntegerField(default=0)
     last_purchase_at = models.DateTimeField(blank=True, null=True)
+    notes = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
+
+
+class CustomerPayment(models.Model):
+    id = models.CharField(max_length=64, primary_key=True)
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='customer_payments')
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name='payments')
+    customer_name = models.CharField(max_length=255)
+    payment_number = models.CharField(max_length=64)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    currency = models.CharField(max_length=8, default='HTG')
+    amount_in_customer_currency = models.DecimalField(max_digits=14, decimal_places=2)
+    method = models.CharField(max_length=24, default='CASH')
+    reference = models.CharField(max_length=128, blank=True, null=True)
+    notes = models.TextField(blank=True)
+    recorded_by = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
 
 
 class Sale(models.Model):

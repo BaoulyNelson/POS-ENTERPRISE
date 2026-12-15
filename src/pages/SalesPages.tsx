@@ -1,6 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CheckCircle2, Printer, RotateCcw, ShoppingCart } from 'lucide-react';
+import {
+  ArrowLeft,
+  Ban,
+  CheckCircle2,
+  Download,
+  Package,
+  Printer,
+  RotateCcw,
+  ShoppingCart,
+} from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { DataTable, type DataTableColumn } from '@/src/components/ui/DataTable';
@@ -17,10 +26,11 @@ import {
 } from '@/src/components/ui/SharedWidgets';
 import { apiClient, type ApiError } from '@/src/services/apiClient';
 import { useAppStore } from '@/src/store/useAppStore';
+import { notifyError, notifySuccess } from '@/src/store/useToastStore';
 import type { RefundRecord, Sale } from '@/src/types/domain';
 import { addMoney, convertCurrency, formatDateTime, formatNumber } from '@/src/utils/money';
 
-type SaleFilter = 'ALL' | 'COMPLETED' | 'REFUNDED' | 'WAITING_SYNC';
+type SaleFilter = 'ALL' | 'COMPLETED' | 'REFUNDED' | 'VOIDED' | 'WAITING_SYNC';
 
 export function SalesHistoryPage() {
   const { t } = useTranslation();
@@ -113,8 +123,16 @@ export function SalesHistoryPage() {
       accessor: (r) => r.status,
       render: (r) => (
         <StatusText
-          tone={r.status === 'COMPLETED' ? 'success' : 'warning'}
-          icon={r.status === 'COMPLETED' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
+          tone={r.status === 'COMPLETED' ? 'success' : r.status === 'VOIDED' ? 'danger' : 'warning'}
+          icon={
+            r.status === 'COMPLETED' ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : r.status === 'VOIDED' ? (
+              <Ban className="w-3.5 h-3.5" />
+            ) : (
+              <RotateCcw className="w-3.5 h-3.5" />
+            )
+          }
           label={r.status}
         />
       ),
@@ -131,6 +149,7 @@ export function SalesHistoryPage() {
     { id: 'ALL', label: 'Toutes' },
     { id: 'COMPLETED', label: 'Complétées' },
     { id: 'REFUNDED', label: 'Remboursées' },
+    { id: 'VOIDED', label: 'Annulées' },
     { id: 'WAITING_SYNC', label: 'En attente Sync' },
   ];
 
@@ -175,7 +194,7 @@ export function SalesHistoryPage() {
         exportFileName="historique_ventes"
         onRowClick={(r) => navigate(`/sales/${r.id}`)}
         toolbarExtra={
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
             {filterTabs.map((tab) => (
               <button
                 key={tab.id}
@@ -208,32 +227,129 @@ export function SaleDetailPage() {
   const [refundAmount, setRefundAmount] = useState('');
   const [refundReason, setRefundReason] = useState('');
   const [refundError, setRefundError] = useState<string | null>(null);
+  const [refunding, setRefunding] = useState(false);
+
+  const [voidOpen, setVoidOpen] = useState(false);
+  const [voidReason, setVoidReason] = useState('');
+  const [voidError, setVoidError] = useState<string | null>(null);
+  const [voiding, setVoiding] = useState(false);
 
   const { data: sales = [], isLoading } = useQuery({
     queryKey: ['sales', activeOrganizationId],
     queryFn: () => apiClient.getSales(activeOrganizationId),
   });
+  const { data: orgs = [] } = useQuery({
+    queryKey: ['organizations'],
+    queryFn: () => apiClient.getOrganizations(),
+  });
+  const { data: refunds = [] } = useQuery({
+    queryKey: ['refunds', activeOrganizationId],
+    queryFn: () => apiClient.getRefunds(activeOrganizationId),
+  });
+  const { data: movements = [] } = useQuery({
+    queryKey: ['stockMovements', activeOrganizationId],
+    queryFn: () => apiClient.getStockMovements(activeOrganizationId),
+  });
+
   const sale = sales.find((s) => s.id === id);
+  const org = orgs.find((o) => o.id === activeOrganizationId);
 
   if (isLoading) return <LoadingState />;
   if (!sale) return <ErrorState message="Transaction introuvable dans cette société." onRetry={() => navigate('/sales')} />;
 
+  const linkedRefunds = refunds.filter((r) => r.saleId === sale.id);
+  const linkedMovements = movements.filter((m) => m.referenceCode === sale.receiptNumber);
+
+  const handleDownloadReceipt = () => {
+    const lines = [
+      '========================================',
+      `${org?.name || 'POS ENTERPRISE'}`,
+      `${sale.branchName} · ${sale.registerName}`,
+      `Reçu: ${sale.receiptNumber} (${sale.status})`,
+      `Date: ${formatDateTime(sale.createdAt, language)}`,
+      `Client: ${sale.customerName}`,
+      `Caissier: ${sale.cashierName}`,
+      '----------------------------------------',
+      ...sale.items.map(
+        (i) => `${i.quantity}x ${i.name} (${i.unitPrice} ${sale.currency}) = ${i.lineTotal}`
+      ),
+      '----------------------------------------',
+      `Sous-total: ${sale.subtotal} ${sale.currency}`,
+      `Remises:    -${sale.totalDiscount} ${sale.currency}`,
+      `Taxes:      ${sale.totalTax} ${sale.currency}`,
+      `TOTAL TTC:  ${sale.grandTotal} ${sale.currency}`,
+      `Payé:       ${sale.paidAmount} ${sale.currency}`,
+      `Monnaie:    ${sale.changeDue} ${sale.currency}`,
+      '========================================',
+    ].join('\n');
+    const blob = new Blob([lines], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${sale.receiptNumber}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notifySuccess('Reçu téléchargé', `${sale.receiptNumber}.txt`);
+  };
+
   const handleRefundSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setRefundError(null);
+    setRefunding(true);
     try {
-      await apiClient.createRefund({
+      const created = await apiClient.createRefund({
         saleId: sale.id,
         amount: refundAmount,
         reason: refundReason,
       });
-      await queryClient.invalidateQueries({ queryKey: ['sales'] });
-      await queryClient.invalidateQueries({ queryKey: ['refunds'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sales'] }),
+        queryClient.invalidateQueries({ queryKey: ['refunds'] }),
+        queryClient.invalidateQueries({ queryKey: ['paymentRecords'] }),
+      ]);
       setRefundOpen(false);
       setRefundAmount('');
       setRefundReason('');
+      notifySuccess('Avoir émis', `${created.refundNumber} (${created.refundAmount} ${created.currency})`);
     } catch (err) {
-      setRefundError((err as ApiError).message);
+      const msg = (err as ApiError).message || 'Erreur lors du remboursement.';
+      setRefundError(msg);
+      notifyError('Remboursement refusé', msg);
+    } finally {
+      setRefunding(false);
+    }
+  };
+
+  const handleVoidSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVoidError(null);
+    setVoiding(true);
+    try {
+      await apiClient.voidSale({
+        organizationId: activeOrganizationId,
+        saleId: sale.id,
+        reason: voidReason,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['sales'] }),
+        queryClient.invalidateQueries({ queryKey: ['stockBalances'] }),
+        queryClient.invalidateQueries({ queryKey: ['stockMovements'] }),
+        queryClient.invalidateQueries({ queryKey: ['cashSessions'] }),
+        queryClient.invalidateQueries({ queryKey: ['cashMovements'] }),
+        queryClient.invalidateQueries({ queryKey: ['customers'] }),
+        queryClient.invalidateQueries({ queryKey: ['accountingEntries'] }),
+        queryClient.invalidateQueries({ queryKey: ['paymentRecords'] }),
+        queryClient.invalidateQueries({ queryKey: ['auditLogs'] }),
+      ]);
+      setVoidOpen(false);
+      setVoidReason('');
+      notifySuccess('Facture annulée', `${sale.receiptNumber} annulée avec remise en stock.`);
+    } catch (err) {
+      const msg = (err as ApiError).message || 'Erreur lors de l’annulation.';
+      setVoidError(msg);
+      notifyError('Annulation impossible', msg);
+    } finally {
+      setVoiding(false);
     }
   };
 
@@ -249,26 +365,55 @@ export function SaleDetailPage() {
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-xl font-display font-bold font-mono">{sale.receiptNumber}</h1>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-xl font-display font-bold font-mono">{sale.receiptNumber}</h1>
+              <StatusText
+                tone={sale.status === 'COMPLETED' ? 'success' : sale.status === 'VOIDED' ? 'danger' : 'warning'}
+                label={sale.status}
+              />
+            </div>
             <p className="text-xs text-slate-500">
               {sale.branchName} · {sale.registerName} · {formatDateTime(sale.createdAt, language)}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 no-print">
+        <div className="flex flex-wrap items-center gap-2 no-print">
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             <Printer className="w-3.5 h-3.5" />
             {t('common.print')}
           </button>
-          {hasPermission('sales.refund') && sale.status !== 'REFUNDED' && (
+          <button
+            type="button"
+            onClick={handleDownloadReceipt}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Télécharger reçu
+          </button>
+          {hasPermission('sales.refund') && sale.status === 'COMPLETED' && linkedRefunds.length === 0 && (
             <button
               type="button"
               onClick={() => {
+                setVoidError(null);
+                setVoidReason('');
+                setVoidOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-md"
+            >
+              <Ban className="w-3.5 h-3.5" />
+              Annuler la vente
+            </button>
+          )}
+          {hasPermission('sales.refund') && sale.status !== 'REFUNDED' && sale.status !== 'VOIDED' && (
+            <button
+              type="button"
+              onClick={() => {
+                setRefundError(null);
                 setRefundAmount(sale.grandTotal);
                 setRefundOpen(true);
               }}
@@ -282,42 +427,81 @@ export function SaleDetailPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-sm font-semibold">
-            Lignes de facture
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
-                <tr>
-                  <th className="px-4 py-2.5">SKU / Article</th>
-                  <th className="px-4 py-2.5 text-right">Qté</th>
-                  <th className="px-4 py-2.5 text-right">PU</th>
-                  <th className="px-4 py-2.5 text-right">Taxe</th>
-                  <th className="px-4 py-2.5 text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {sale.items.map((item) => (
-                  <tr key={item.id} className="h-11">
-                    <td className="px-4 py-2">
-                      <div className="font-medium text-slate-900 dark:text-slate-100">{item.name}</div>
-                      <div className="font-mono text-[11px] text-slate-400">{item.sku}</div>
-                    </td>
-                    <td className="px-4 py-2 text-right font-mono tabular-nums">{item.quantity}</td>
-                    <td className="px-4 py-2 text-right">
-                      <CurrencyDisplay amount={item.unitPrice} currency={sale.currency} />
-                    </td>
-                    <td className="px-4 py-2 text-right">
-                      <CurrencyDisplay amount={item.taxAmount} currency={sale.currency} />
-                    </td>
-                    <td className="px-4 py-2 text-right font-semibold">
-                      <CurrencyDisplay amount={item.lineTotal} currency={sale.currency} />
-                    </td>
+        <div className="lg:col-span-2 space-y-5">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-sm font-semibold">
+              Lignes de facture
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                  <tr>
+                    <th className="px-4 py-2.5">SKU / Article</th>
+                    <th className="px-4 py-2.5 text-right">Qté</th>
+                    <th className="px-4 py-2.5 text-right">PU</th>
+                    <th className="px-4 py-2.5 text-right">Taxe</th>
+                    <th className="px-4 py-2.5 text-right">Total</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {sale.items.map((item) => (
+                    <tr key={item.id} className="h-11">
+                      <td className="px-4 py-2">
+                        <div className="font-medium text-slate-900 dark:text-slate-100">{item.name}</div>
+                        <div className="font-mono text-[11px] text-slate-400">{item.sku}</div>
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono tabular-nums">{item.quantity}</td>
+                      <td className="px-4 py-2 text-right">
+                        <CurrencyDisplay amount={item.unitPrice} currency={sale.currency} />
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        <CurrencyDisplay amount={item.taxAmount} currency={sale.currency} />
+                      </td>
+                      <td className="px-4 py-2 text-right font-semibold">
+                        <CurrencyDisplay amount={item.lineTotal} currency={sale.currency} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-sm font-semibold flex items-center gap-2">
+              <Package className="w-4 h-4 text-slate-500" />
+              Mouvements de stock générés ({linkedMovements.length})
+            </div>
+            {linkedMovements.length === 0 ? (
+              <div className="p-4 text-xs text-slate-500">Aucun mouvement de stock rattaché à ce numéro de reçu.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                    <tr>
+                      <th className="px-4 py-2">Date</th>
+                      <th className="px-4 py-2">Article</th>
+                      <th className="px-4 py-2">Entrepôt</th>
+                      <th className="px-4 py-2">Type</th>
+                      <th className="px-4 py-2 text-right">Variation</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {linkedMovements.map((m) => (
+                      <tr key={m.id}>
+                        <td className="px-4 py-2 font-mono text-slate-500">{formatDateTime(m.createdAt, language)}</td>
+                        <td className="px-4 py-2 font-medium">{m.productName}</td>
+                        <td className="px-4 py-2">{m.warehouseName}</td>
+                        <td className="px-4 py-2 font-mono">{m.movementType}</td>
+                        <td className={`px-4 py-2 text-right font-mono font-semibold ${m.quantityDelta >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                          {m.quantityDelta > 0 ? `+${m.quantityDelta}` : m.quantityDelta}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
 
@@ -361,6 +545,23 @@ export function SaleDetailPage() {
               </div>
             ))}
           </div>
+
+          {linkedRefunds.length > 0 && (
+            <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-900 rounded-lg p-5 space-y-2 text-xs">
+              <h3 className="text-sm font-semibold text-amber-800 dark:text-amber-300">
+                Avoirs & Remboursements liés ({linkedRefunds.length})
+              </h3>
+              {linkedRefunds.map((r) => (
+                <div key={r.id} className="py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0 space-y-0.5">
+                  <div className="flex justify-between font-semibold">
+                    <span className="font-mono">{r.refundNumber}</span>
+                    <CurrencyDisplay amount={r.refundAmount} currency={r.currency} className="text-red-600" />
+                  </div>
+                  <div className="text-slate-500">{r.reason} · {r.processedBy}</div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -410,9 +611,57 @@ export function SaleDetailPage() {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md"
+              disabled={refunding}
+              className="px-4 py-2 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded-md disabled:opacity-60"
             >
-              Confirmer l’avoir
+              {refunding ? 'Traitement…' : 'Confirmer l’avoir'}
+            </button>
+          </div>
+        </form>
+      </ModalShell>
+
+      <ModalShell
+        open={voidOpen}
+        title="Annuler la facture"
+        subtitle={`${sale.receiptNumber} — Remise en stock et contre-passation comptable automatique`}
+        onClose={() => setVoidOpen(false)}
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleVoidSubmit} className="space-y-4">
+          {voidError && (
+            <div className="p-2.5 text-xs bg-red-50 border border-red-200 text-red-700 rounded">
+              {voidError}
+            </div>
+          )}
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Cette opération marque la facture <strong>VOIDED</strong> de manière irréversible, restaure les quantités en stock et génère une écriture de contre-passation.
+          </p>
+          <div>
+            <label className="block text-xs font-medium mb-1">Motif d’annulation obligatoire *</label>
+            <textarea
+              required
+              minLength={3}
+              rows={3}
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="Ex. Erreur de facturation caisse signalée par le client"
+              className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setVoidOpen(false)}
+              className="px-4 py-2 text-xs bg-slate-100 dark:bg-slate-800 rounded-md"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={voiding}
+              className="px-4 py-2 text-xs font-semibold bg-red-600 hover:bg-red-700 text-white rounded-md disabled:opacity-60"
+            >
+              {voiding ? 'Annulation…' : 'Confirmer l’annulation'}
             </button>
           </div>
         </form>
@@ -423,6 +672,7 @@ export function SaleDetailPage() {
 
 export function RefundsPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { activeOrganizationId, language } = useAppStore();
   const { data: refunds = [], isLoading } = useQuery({
     queryKey: ['refunds', activeOrganizationId],
@@ -433,7 +683,7 @@ export function RefundsPage() {
 
   const columns: DataTableColumn<RefundRecord>[] = [
     { key: 'refundNumber', header: 'N° Avoir', accessor: (r) => r.refundNumber, render: (r) => <span className="font-mono font-semibold">{r.refundNumber}</span> },
-    { key: 'receiptNumber', header: 'Facture d’origine', accessor: (r) => r.receiptNumber, render: (r) => <span className="font-mono">{r.receiptNumber}</span> },
+    { key: 'receiptNumber', header: 'Facture d’origine', accessor: (r) => r.receiptNumber, render: (r) => <span className="font-mono text-blue-600 dark:text-blue-400">{r.receiptNumber}</span> },
     { key: 'customerName', header: 'Client', accessor: (r) => r.customerName },
     { key: 'reason', header: 'Motif', accessor: (r) => r.reason },
     { key: 'refundAmount', header: 'Montant', align: 'right', accessor: (r) => Number(r.refundAmount), render: (r) => <CurrencyDisplay amount={r.refundAmount} currency={r.currency} className="font-semibold text-red-600" /> },
@@ -448,7 +698,13 @@ export function RefundsPage() {
           title={t('nav.refunds')}
           subtitle="Registre des avoirs et remboursements liés aux factures d’origine (contrôle anti sur-remboursement)."
         />
-        <DataTable data={refunds} columns={columns} rowKey={(r) => r.id} exportFileName="remboursements" />
+        <DataTable
+          data={refunds}
+          columns={columns}
+          rowKey={(r) => r.id}
+          onRowClick={(r) => navigate(`/sales/${r.saleId}`)}
+          exportFileName="remboursements"
+        />
       </div>
     </PermissionGuard>
   );
