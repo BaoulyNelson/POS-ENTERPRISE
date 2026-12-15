@@ -28,6 +28,7 @@ import {
   toDecimal,
 } from '../src/utils/money';
 import { buildSaleReceiptPdf } from '../src/utils/receiptPdf';
+import { buildTablePdf } from '../src/utils/tablePdf';
 
 let passed = 0;
 
@@ -1380,6 +1381,89 @@ async function main() {
     assert.ok(pdfBytes.length > 800, `Expected non-trivial PDF size, got ${pdfBytes.length}`);
     const pdfText = new TextDecoder('latin1').decode(pdfBytes);
     assert.ok(pdfText.includes(sampleSale.receiptNumber), 'PDF must contain receiptNumber');
+  });
+
+  await runTest('7.8 Generic table PDF exporter emits valid multi-page portrait & landscape PDFs', async () => {
+    const portraitDoc = buildTablePdf({
+      title: 'historique_ventes',
+      fileName: 'historique_ventes',
+      columns: [
+        { header: 'Facture' },
+        { header: 'Client' },
+        { header: 'Total', align: 'right' },
+      ],
+      rows: Array.from({ length: 65 }, (_, i) => [`FAC-${i + 1}`, `Client ${i + 1}`, `${(i + 1) * 100}.00 HTG`]),
+    });
+    assert.ok(portraitDoc.getNumberOfPages() >= 2, '65 rows must paginate into >= 2 pages');
+    const portraitBytes = new Uint8Array(portraitDoc.output('arraybuffer'));
+    assert.equal(String.fromCharCode(...portraitBytes.slice(0, 5)), '%PDF-');
+
+    const landscapeDoc = buildTablePdf({
+      title: 'etat_stocks',
+      fileName: 'etat_stocks',
+      columns: [
+        { header: 'SKU' },
+        { header: 'Produit' },
+        { header: 'Entrepôt' },
+        { header: 'Physique', align: 'right' },
+        { header: 'Réservé', align: 'right' },
+        { header: 'Disponible', align: 'right' },
+      ],
+      rows: [['CAF-01', 'Café Kreyòl', 'Dépôt Central', 80, 4, 76]],
+    });
+    assert.ok(landscapeDoc.internal.pageSize.getWidth() > landscapeDoc.internal.pageSize.getHeight(), '6+ cols must auto-switch to landscape');
+  });
+
+  await runTest('7.9 Organization logoUrl & User avatarUrl / updateOwnProfile validation and persistence', async () => {
+    resetAll();
+    const tinyPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF9sAAAAASUVORK5CYII=';
+
+    // 1) Organization logoUrl update & PDF receipt compatibility
+    const updatedOrg = await apiClient.updateOrganization({
+      organizationId: 'org-caraibe',
+      logoUrl: tinyPngDataUrl,
+      phone: '+509 2811-7777',
+    });
+    assert.equal(updatedOrg.logoUrl, tinyPngDataUrl);
+    assert.equal(updatedOrg.phone, '+509 2811-7777');
+
+    const pdfWithLogo = buildSaleReceiptPdf(DEMO_SALES[0], updatedOrg, 'fr');
+    const pdfLogoBytes = new Uint8Array(pdfWithLogo.output('arraybuffer'));
+    assert.equal(String.fromCharCode(...pdfLogoBytes.slice(0, 5)), '%PDF-');
+
+    // Reject javascript: or HTML data URLs for org logo
+    await assert.rejects(
+      () => apiClient.updateOrganization({ organizationId: 'org-caraibe', logoUrl: 'javascript:alert(1)' }),
+      (err: ApiError) => err.code === 'INVALID_IMAGE_URL' && err.status === 400
+    );
+
+    // 2) Admin updating an employee avatarUrl
+    const cashier = (await apiClient.getUsers('org-caraibe')).find((u) => u.roleCode === 'CASHIER')!;
+    const updatedEmp = await apiClient.updateUser({
+      organizationId: 'org-caraibe',
+      userId: cashier.id,
+      avatarUrl: tinyPngDataUrl,
+    });
+    assert.equal(updatedEmp.avatarUrl, tinyPngDataUrl);
+
+    // 3) Self-service profile update (even for CASHIER without admin.users)
+    await apiClient.authenticate({ email: cashier.email, password: 'demo' });
+    const cashierAuthed = await apiClient.authenticate({ email: cashier.email, password: 'demo' });
+    useAppStore.getState().login(cashierAuthed.user, null);
+
+    const selfUpdated = await apiClient.updateOwnProfile({
+      fullName: 'Rose-Marie Profil',
+      avatarUrl: 'https://cdn.example.com/avatars/rose.png',
+    });
+    assert.equal(selfUpdated.fullName, 'Rose-Marie Profil');
+    assert.equal(selfUpdated.avatarUrl, 'https://cdn.example.com/avatars/rose.png');
+    assert.equal(useAppStore.getState().currentUser.avatarUrl, 'https://cdn.example.com/avatars/rose.png');
+
+    await assert.rejects(
+      () => apiClient.updateOwnProfile({ avatarUrl: 'data:text/html;base64,PHNjcmlwdD4=' }),
+      (err: ApiError) => err.code === 'INVALID_IMAGE_URL' && err.status === 400
+    );
   });
 
   console.log(`\nExecuted ${passed} audit tests (${process.exitCode ? 'FAILURES DETECTED' : 'ALL PASSED'}).`);

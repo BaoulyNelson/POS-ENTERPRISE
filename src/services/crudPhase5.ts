@@ -17,6 +17,7 @@ import type {
   RoleDefinition,
   User,
 } from '@/src/types/domain';
+import { sanitizeImageUri } from '@/src/utils/imageUpload';
 import { toDecimal } from '@/src/utils/money';
 
 export const crudPhase5 = {
@@ -29,14 +30,19 @@ export const crudPhase5 = {
     address?: string;
     phone?: string;
     email?: string;
+    logoUrl?: string | null;
     defaultTaxRate?: string;
     isActive?: boolean;
   }): Promise<Organization> {
     const state = useAppStore.getState();
+    const cleanedLogo =
+      input.logoUrl === undefined ? undefined : sanitizeImageUri(input.logoUrl);
     if (state.apiMode !== 'demo') {
       return djangoFetch<Organization>(`/organizations/${encodeURIComponent(input.organizationId)}/`, {
         method: 'PATCH',
-        body: JSON.stringify(input),
+        body: JSON.stringify(
+          input.logoUrl === undefined ? input : { ...input, logoUrl: cleanedLogo || '' }
+        ),
       });
     }
     if (state.currentUser.roleCode !== 'SUPER_ADMIN') {
@@ -76,6 +82,7 @@ export const crudPhase5 = {
     if (input.address !== undefined) org.address = input.address.trim();
     if (input.phone !== undefined) org.phone = input.phone.trim();
     if (input.email !== undefined) org.email = input.email.trim();
+    if (input.logoUrl !== undefined) org.logoUrl = cleanedLogo;
     if (input.defaultTaxRate !== undefined) org.defaultTaxRate = toDecimal(input.defaultTaxRate).toFixed(2);
     if (input.isActive !== undefined) org.isActive = input.isActive;
 
@@ -187,13 +194,18 @@ export const crudPhase5 = {
     branchIds?: string[];
     defaultBranchId?: string;
     mfaEnabled?: boolean;
+    avatarUrl?: string | null;
     isActive?: boolean;
   }): Promise<User> {
     const state = useAppStore.getState();
+    const cleanedAvatar =
+      input.avatarUrl === undefined ? undefined : sanitizeImageUri(input.avatarUrl);
     if (state.apiMode !== 'demo') {
       return djangoFetch<User>(`/users/${encodeURIComponent(input.userId)}/`, {
         method: 'PATCH',
-        body: JSON.stringify(input),
+        body: JSON.stringify(
+          input.avatarUrl === undefined ? input : { ...input, avatarUrl: cleanedAvatar || '' }
+        ),
       });
     }
     requireTenantAndPermission(input.organizationId, 'admin.users');
@@ -266,10 +278,11 @@ export const crudPhase5 = {
     }
 
     if (input.mfaEnabled !== undefined) target.mfaEnabled = input.mfaEnabled;
+    if (input.avatarUrl !== undefined) target.avatarUrl = cleanedAvatar;
     if (input.isActive !== undefined) target.isActive = input.isActive;
 
     if (target.id === state.currentUser.id) {
-      useAppStore.setState({ currentUser: { ...target } });
+      useAppStore.getState().updateCurrentUser({ ...target });
     }
 
     pushAuditLog({

@@ -5,12 +5,14 @@ import {
   ArrowUpDown,
   Columns3,
   Download,
+  FileText,
   Inbox,
   RefreshCw,
   Search,
   X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { exportTablePdf } from '@/src/utils/tablePdf';
 
 export interface DataTableColumn<T> {
   key: string;
@@ -211,6 +213,20 @@ export function DataTable<T>({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportPdf = () => {
+    const exportCols = activeColumns.filter((c) => c.key !== 'actions');
+    const sourceRows =
+      selectable && activeSelectedIds.length > 0
+        ? sortedData.filter((r) => activeSelectedIds.includes(rowKey(r)))
+        : sortedData;
+    exportTablePdf({
+      title: exportFileName || 'Export',
+      fileName: exportFileName || 'export',
+      columns: exportCols.map((c) => ({ header: c.header, align: c.align })),
+      rows: sourceRows.map((row) => exportCols.map((c) => c.accessor(row))),
+    });
+  };
+
   const totalColCount = activeColumns.length + (selectable ? 1 : 0);
 
   return (
@@ -278,15 +294,26 @@ export function DataTable<T>({
           </div>
 
           {exportFileName && (
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              {t('common.exportCsv')}
-              {selectable && activeSelectedIds.length > 0 ? ` (${activeSelectedIds.length})` : ''}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {t('common.exportCsv')}
+                {selectable && activeSelectedIds.length > 0 ? ` (${activeSelectedIds.length})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                {t('common.exportPdf')}
+                {selectable && activeSelectedIds.length > 0 ? ` (${activeSelectedIds.length})` : ''}
+              </button>
+            </>
           )}
         </div>
       </div>

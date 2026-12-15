@@ -42,6 +42,7 @@ import {
   Tags,
   Truck,
   UserCheck,
+  UserCog,
   Users,
   Wallet,
   Warehouse,
@@ -49,10 +50,12 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { apiClient } from '@/src/services/apiClient';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient, type ApiError } from '@/src/services/apiClient';
 import { useAppStore } from '@/src/store/useAppStore';
+import { notifyError, notifySuccess } from '@/src/store/useToastStore';
 import { CreateOrganizationModal } from '@/src/components/ui/CreateOrganizationModal';
+import { ImageUploadField } from '@/src/components/ui/ImageUploadField';
 import { ModalShell, OfflineIndicator } from '@/src/components/ui/SharedWidgets';
 import { ToastHost } from '@/src/components/ui/ToastHost';
 import type { PermissionCode, RoleCode, SupportedLanguage } from '@/src/types/domain';
@@ -225,10 +228,16 @@ export function AppShell() {
     setPendingOutboxCount,
   } = useAppStore();
 
+  const queryClient = useQueryClient();
   const [searchOpen, setSearchOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileFullName, setProfileFullName] = useState(currentUser.fullName);
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState(currentUser.avatarUrl || '');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileErr, setProfileErr] = useState<string | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [createOrgOpen, setCreateOrgOpen] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
@@ -419,9 +428,18 @@ export function AppShell() {
           }}
           className="flex items-center gap-2.5 text-left min-w-0"
         >
-          <div className="w-8 h-8 rounded-md bg-blue-600 flex items-center justify-center text-white font-display font-bold text-sm shrink-0">
-            PE
-          </div>
+          {activeOrg?.logoUrl ? (
+            <img
+              src={activeOrg.logoUrl}
+              alt={activeOrg.name}
+              referrerPolicy="no-referrer"
+              className="w-8 h-8 rounded-md object-contain bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 p-0.5 shrink-0"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-md bg-blue-600 flex items-center justify-center text-white font-display font-bold text-sm shrink-0">
+              PE
+            </div>
+          )}
           {(!sidebarCollapsed || isMobile) && (
             <span className="font-display font-bold text-sm tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
               {t('common.appName')}
@@ -825,6 +843,21 @@ export function AppShell() {
                     type="button"
                     onClick={() => {
                       setProfileOpen(false);
+                      setProfileFullName(currentUser.fullName);
+                      setProfileAvatarUrl(currentUser.avatarUrl || '');
+                      setProfileErr(null);
+                      setProfileModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors"
+                  >
+                    <UserCog className="w-3.5 h-3.5" />
+                    {t('auth.profile')}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
                       setLogoutConfirmOpen(true);
                     }}
                     className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-md transition-colors"
@@ -1110,6 +1143,95 @@ export function AppShell() {
             </button>
           </div>
         </div>
+      </ModalShell>
+
+      <ModalShell
+        open={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        title={t('auth.profile')}
+        subtitle={`${currentUser.email} · ${currentUser.roleName}`}
+        maxWidth="max-w-md"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setProfileErr(null);
+            setProfileSaving(true);
+            try {
+              const updated = await apiClient.updateOwnProfile({
+                fullName: profileFullName,
+                avatarUrl: profileAvatarUrl,
+              });
+              await queryClient.invalidateQueries({ queryKey: ['users', activeOrganizationId] });
+              notifySuccess('Profil mis à jour', updated.fullName);
+              setProfileModalOpen(false);
+            } catch (error) {
+              const msg = (error as ApiError).message || 'Erreur lors de la mise à jour du profil.';
+              setProfileErr(msg);
+              notifyError('Mise à jour refusée', msg);
+            } finally {
+              setProfileSaving(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          {profileErr && (
+            <div className="p-2.5 text-xs bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 rounded">
+              {profileErr}
+            </div>
+          )}
+
+          <ImageUploadField
+            label="Photo de profil"
+            value={profileAvatarUrl}
+            onChange={setProfileAvatarUrl}
+            shape="circle"
+            fallbackText={profileFullName || currentUser.fullName}
+          />
+
+          <div>
+            <label className="block text-xs font-medium mb-1">Nom complet *</label>
+            <input
+              type="text"
+              required
+              value={profileFullName}
+              onChange={(e) => setProfileFullName(e.target.value)}
+              className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 dark:bg-slate-950 p-3 rounded-md border border-slate-200 dark:border-slate-800">
+            <div>
+              <span className="text-slate-500 block">E-mail</span>
+              <span className="font-mono text-slate-800 dark:text-slate-200 truncate block">
+                {currentUser.email}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Rôle actif</span>
+              <span className="font-medium text-slate-800 dark:text-slate-200 truncate block">
+                {currentUser.roleName}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium bg-slate-100 dark:bg-slate-800 rounded-md"
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={profileSaving}
+              className="px-4 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-md disabled:opacity-60"
+            >
+              {profileSaving ? 'Enregistrement…' : t('common.save')}
+            </button>
+          </div>
+        </form>
       </ModalShell>
 
       <CreateOrganizationModal

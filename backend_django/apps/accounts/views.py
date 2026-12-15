@@ -7,12 +7,13 @@ from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import AccessToken
 
 from apps.accounts.models import User
 from apps.accounts.serializers import UserSerializer
+from apps.core.media import validate_image_url
 from apps.core.models import AuditLog, Branch, Organization, RoleDefinition, gen_id
 from apps.core.permissions import ROLE_PERMISSION_MAP, require_permission
 from apps.core.serializers import RoleDefinitionSerializer
@@ -172,6 +173,11 @@ def list_users(request):
     if default_branch_id not in valid_branches:
         default_branch_id = valid_branches[0] if valid_branches else ''
 
+    try:
+        avatar_url = validate_image_url(data.get('avatarUrl')) or None
+    except ValueError as exc:
+        return Response({'code': 'INVALID_IMAGE_URL', 'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
     with transaction.atomic():
         user = User.objects.create_user(
             email=email,
@@ -184,6 +190,7 @@ def list_users(request):
             role_name=custom_role.name if custom_role else ROLE_LABELS.get(role_code, role_code),
             permissions=list(custom_role.permissions) if custom_role else ROLE_PERMISSION_MAP[role_code],
             mfa_enabled=mfa_enabled,
+            avatar_url=avatar_url,
             is_active=True,
         )
         AuditLog.objects.create(
@@ -296,6 +303,12 @@ def update_user(request, pk: str):
     if 'mfaEnabled' in data:
         target.mfa_enabled = bool(data.get('mfaEnabled'))
 
+    if 'avatarUrl' in data:
+        try:
+            target.avatar_url = validate_image_url(data.get('avatarUrl')) or None
+        except ValueError as exc:
+            return Response({'code': 'INVALID_IMAGE_URL', 'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
     target.save()
     AuditLog.objects.create(
         id=gen_id('aud'),
@@ -310,6 +323,43 @@ def update_user(request, pk: str):
         new_state=f'{target.full_name} role={target.role_code} active={target.is_active}',
     )
     return Response(UserSerializer(target).data)
+
+
+@api_view(['GET', 'PATCH'])
+@permission_classes([IsAuthenticated])
+def own_profile(request):
+    user: User = request.user
+    if request.method == 'GET':
+        return Response(UserSerializer(user).data)
+
+    data = request.data
+    if 'fullName' in data:
+        fn = str(data.get('fullName', '')).strip()
+        if not fn:
+            return Response({'code': 'VALIDATION_ERROR', 'detail': 'Nom complet requis.'}, status=status.HTTP_400_BAD_REQUEST)
+        user.full_name = fn
+
+    if 'avatarUrl' in data:
+        try:
+            user.avatar_url = validate_image_url(data.get('avatarUrl')) or None
+        except ValueError as exc:
+            return Response({'code': 'INVALID_IMAGE_URL', 'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    user.save()
+    if user.organization_id:
+        AuditLog.objects.create(
+            id=gen_id('aud'),
+            correlation_id=f'corr-prf-{user.id[:8]}',
+            organization_id=user.organization_id,
+            device_id='WEB-PROFILE',
+            user_id=user.id,
+            user_name=user.full_name,
+            action='PROFILE_UPDATED',
+            entity='User',
+            entity_id=user.email,
+            new_state=f'{user.full_name} (avatar={"yes" if user.avatar_url else "no"})',
+        )
+    return Response(UserSerializer(user).data)
 
 
 def _ensure_system_roles_for_org(org):

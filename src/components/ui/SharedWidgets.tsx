@@ -162,7 +162,7 @@ export function ModalShell({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5">{children}</div>
+        <div className="p-5 max-h-[82vh] overflow-y-auto">{children}</div>
       </div>
     </div>
   );

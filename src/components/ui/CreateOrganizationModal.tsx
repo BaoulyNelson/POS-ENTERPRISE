@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Building2 } from 'lucide-react';
+import { ImageUploadField } from '@/src/components/ui/ImageUploadField';
 import { ModalShell } from '@/src/components/ui/SharedWidgets';
 import { apiClient, type ApiError } from '@/src/services/apiClient';
 import { useAppStore } from '@/src/store/useAppStore';
@@ -29,6 +30,7 @@ export function CreateOrganizationModal({
   const [taxId, setTaxId] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
+  const [logoUrl, setLogoUrl] = useState('');
   const [initialBranchName, setInitialBranchName] = useState('');
   const [initialBranchCity, setInitialBranchCity] = useState('Port-au-Prince');
   const [submitting, setSubmitting] = useState(false);
@@ -44,6 +46,7 @@ export function CreateOrganizationModal({
     setTaxId('');
     setPhone('');
     setEmail('');
+    setLogoUrl('');
     setInitialBranchName('');
     setInitialBranchCity('Port-au-Prince');
     setError(null);
@@ -64,6 +67,7 @@ export function CreateOrganizationModal({
         taxId,
         phone,
         email,
+        logoUrl,
         initialBranchName: initialBranchName || `${name.trim()} — Siège`,
         initialBranchCity,
       });
@@ -228,6 +232,14 @@ export function CreateOrganizationModal({
             />
           </div>
         </div>
+
+        <ImageUploadField
+          label="Logo de l’entreprise (URL ou fichier)"
+          value={logoUrl}
+          onChange={setLogoUrl}
+          shape="square"
+          fallbackText={code || name}
+        />
 
         <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
           <button

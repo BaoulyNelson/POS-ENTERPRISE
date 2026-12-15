@@ -18,6 +18,7 @@ class OrganizationSerializer(serializers.ModelSerializer):
     baseCurrency = serializers.CharField(source='base_currency')
     supportedCurrencies = serializers.JSONField(source='supported_currencies')
     defaultTaxRate = serializers.DecimalField(source='default_tax_rate', max_digits=6, decimal_places=2)
+    logoUrl = serializers.CharField(source='logo_url', allow_blank=True, required=False)
     isActive = serializers.BooleanField(source='is_active')
 
     class Meta:
@@ -25,7 +26,7 @@ class OrganizationSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'code', 'name', 'legalName', 'taxId', 'baseCurrency',
             'supportedCurrencies', 'timezone', 'country', 'defaultTaxRate',
-            'address', 'phone', 'email', 'isActive',
+            'address', 'phone', 'email', 'logoUrl', 'isActive',
         ]
 
 

@@ -20,6 +20,7 @@ export const es = {
     edit: 'Editar',
     create: 'Crear',
     exportCsv: 'Exportar CSV',
+    exportPdf: 'Exportar PDF',
     print: 'Imprimir',
     download: 'Descargar',
     close: 'Cerrar',

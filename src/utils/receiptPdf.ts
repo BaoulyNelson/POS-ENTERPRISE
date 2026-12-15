@@ -43,10 +43,13 @@ export function buildSaleReceiptPdf(
     const split = probe.splitTextToSize(label, contentW - 22) as string[];
     wrappedItemLines += Math.max(1, split.length) + 1;
   }
+  const hasEmbeddedLogo = Boolean(
+    organization?.logoUrl && /^data:image\/(png|jpeg|jpg);base64,/i.test(organization.logoUrl)
+  );
   const paymentLineCount = Math.max(1, sale.payments.length);
   const estimatedHeight = Math.max(
     118,
-    72 + wrappedItemLines * 4.2 + paymentLineCount * 4.5 + 24
+    (hasEmbeddedLogo ? 88 : 72) + wrappedItemLines * 4.2 + paymentLineCount * 4.5 + 24
   );
 
   const doc = new jsPDF({
@@ -72,6 +75,16 @@ export function buildSaleReceiptPdf(
     doc.text(sanitizePdfText(right), widthMm - marginX, y, { align: 'right' });
     y += fontSize >= 9.5 ? 4.8 : 4.1;
   };
+
+  if (hasEmbeddedLogo && organization?.logoUrl) {
+    try {
+      const fmt = organization.logoUrl.toLowerCase().includes('png') ? 'PNG' : 'JPEG';
+      doc.addImage(organization.logoUrl, fmt, widthMm / 2 - 7, y, 14, 14);
+      y += 17;
+    } catch {
+      // Ignore invalid or unsupported embedded image bytes
+    }
+  }
 
   // Header
   doc.setTextColor(15, 23, 42);

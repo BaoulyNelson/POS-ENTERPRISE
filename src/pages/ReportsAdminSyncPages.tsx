@@ -12,6 +12,7 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
+  FileText,
   History,
   Mail,
   Monitor,
@@ -33,6 +34,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { CreateOrganizationModal } from '@/src/components/ui/CreateOrganizationModal';
 import { DataTable, type DataTableColumn } from '@/src/components/ui/DataTable';
+import { ImageUploadField } from '@/src/components/ui/ImageUploadField';
 import {
   AuditTimeline,
   ConfirmDialog,
@@ -72,6 +74,7 @@ import {
   mulMoney,
   subMoney,
 } from '@/src/utils/money';
+import { exportTablePdf } from '@/src/utils/tablePdf';
 
 export function FinancialReportsPage() {
   const { t } = useTranslation();
@@ -89,12 +92,44 @@ export function FinancialReportsPage() {
   const totalExpenses = expenses.reduce((acc, a) => addMoney(acc, a.balance), '0.00');
   const netIncome = subMoney(totalRevenue, totalExpenses);
 
+  const handleExportFinancialPdf = () => {
+    const rows: Array<Array<string | number>> = [
+      ...revenues.map((a) => [a.code, a.name, 'Produit', `${a.balance} ${a.currency}`]),
+      ['', 'Sous-total Produits', 'Sous-total', `${totalRevenue} ${currency}`],
+      ...expenses.map((a) => [a.code, a.name, 'Charge', `${a.balance} ${a.currency}`]),
+      ['', 'Sous-total Charges', 'Sous-total', `${totalExpenses} ${currency}`],
+      ['', 'Résultat net d’exploitation', 'Résultat', `${netIncome} ${currency}`],
+    ];
+    exportTablePdf({
+      title: 'Compte de résultat synthétique',
+      fileName: 'rapport_financier',
+      subtitle: `Devise ${currency}`,
+      columns: [
+        { header: 'Code' },
+        { header: 'Compte' },
+        { header: 'Classe' },
+        { header: 'Solde', align: 'right' },
+      ],
+      rows,
+    });
+  };
+
   return (
     <PermissionGuard permission="reports.view">
       <div className="space-y-6">
         <PageHeader
           title={t('nav.financialReports')}
           subtitle="Compte de résultat synthétique basé sur les soldes validés du grand-livre comptable."
+          actions={
+            <button
+              type="button"
+              onClick={handleExportFinancialPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              {t('common.exportPdf')}
+            </button>
+          }
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -371,6 +406,7 @@ export function EmployeesPage() {
   const [defaultBranchId, setDefaultBranchId] = useState('');
   const [password, setPassword] = useState('');
   const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
@@ -390,6 +426,7 @@ export function EmployeesPage() {
   const [editBranchIds, setEditBranchIds] = useState<string[]>([]);
   const [editDefaultBranchId, setEditDefaultBranchId] = useState('');
   const [editMfaEnabled, setEditMfaEnabled] = useState(false);
+  const [editAvatarUrl, setEditAvatarUrl] = useState('');
   const [editErr, setEditErr] = useState<string | null>(null);
   const [editSaving, setEditSaving] = useState(false);
 
@@ -446,6 +483,7 @@ export function EmployeesPage() {
     setDefaultBranchId(initialBranch);
     setPassword('');
     setMfaEnabled(false);
+    setAvatarUrl('');
     setErr(null);
     setCreatedInvite(null);
     setCopiedInvite(false);
@@ -460,6 +498,7 @@ export function EmployeesPage() {
     setEditBranchIds([...u.branchIds]);
     setEditDefaultBranchId(u.defaultBranchId || u.branchIds[0] || '');
     setEditMfaEnabled(u.mfaEnabled);
+    setEditAvatarUrl(u.avatarUrl || '');
     setEditErr(null);
   };
 
@@ -502,6 +541,7 @@ export function EmployeesPage() {
         branchIds: selectedBranchIds,
         defaultBranchId: defaultBranchId || selectedBranchIds[0],
         mfaEnabled,
+        avatarUrl: avatarUrl || undefined,
         invitationMode,
         password: invitationMode === 'PASSWORD' ? password : undefined,
       });
@@ -546,7 +586,11 @@ export function EmployeesPage() {
         branchIds: editBranchIds,
         defaultBranchId: editDefaultBranchId || editBranchIds[0],
         mfaEnabled: editMfaEnabled,
+        avatarUrl: editAvatarUrl,
       });
+      if (updated.id === currentUser.id) {
+        useAppStore.getState().updateCurrentUser(updated);
+      }
       await queryClient.invalidateQueries({ queryKey: ['users', activeOrganizationId] });
       await queryClient.invalidateQueries({ queryKey: ['auditLogs', activeOrganizationId] });
       notifySuccess('Profil mis à jour', `${updated.fullName} · ${updated.roleName}`);
@@ -597,7 +641,28 @@ export function EmployeesPage() {
     : [];
 
   const cols: DataTableColumn<User>[] = [
-    { key: 'fullName', header: 'Employé', accessor: (r) => r.fullName, render: (r) => <span className="font-semibold text-slate-900 dark:text-slate-100">{r.fullName}</span> },
+    {
+      key: 'fullName',
+      header: 'Employé',
+      accessor: (r) => r.fullName,
+      render: (r) => (
+        <div className="flex items-center gap-2.5">
+          {r.avatarUrl ? (
+            <img
+              src={r.avatarUrl}
+              alt={r.fullName}
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+            />
+          ) : (
+            <div className="w-7 h-7 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-bold flex items-center justify-center shrink-0">
+              {r.fullName.slice(0, 2).toUpperCase()}
+            </div>
+          )}
+          <span className="font-semibold text-slate-900 dark:text-slate-100">{r.fullName}</span>
+        </div>
+      ),
+    },
     { key: 'email', header: 'E-mail', accessor: (r) => r.email, render: (r) => <span className="font-mono text-xs">{r.email}</span> },
     { key: 'roleName', header: 'Rôle', accessor: (r) => r.roleName },
     {
@@ -920,6 +985,14 @@ export function EmployeesPage() {
                 Exiger l’authentification multi-facteurs (MFA)
               </label>
 
+              <ImageUploadField
+                label="Photo de profil (optionnel)"
+                value={avatarUrl}
+                onChange={setAvatarUrl}
+                shape="circle"
+                fallbackText={fullName}
+              />
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -953,6 +1026,13 @@ export function EmployeesPage() {
         >
           <form onSubmit={handleUpdateUser} className="space-y-4">
             {editErr && <div className="p-2.5 text-xs bg-red-50 text-red-700 border border-red-200 rounded">{editErr}</div>}
+            <ImageUploadField
+              label="Photo de profil"
+              value={editAvatarUrl}
+              onChange={setEditAvatarUrl}
+              shape="circle"
+              fallbackText={editFullName}
+            />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium mb-1">Nom complet *</label>
@@ -2609,6 +2689,7 @@ export function SettingsPage() {
   const [orgAddress, setOrgAddress] = useState('');
   const [orgPhone, setOrgPhone] = useState('');
   const [orgEmail, setOrgEmail] = useState('');
+  const [orgLogoUrl, setOrgLogoUrl] = useState('');
   const [orgTaxRate, setOrgTaxRate] = useState('10.00');
   const [orgErr, setOrgErr] = useState<string | null>(null);
   const [orgSaving, setOrgSaving] = useState(false);
@@ -2627,6 +2708,7 @@ export function SettingsPage() {
     setOrgAddress(org.address);
     setOrgPhone(org.phone);
     setOrgEmail(org.email);
+    setOrgLogoUrl(org.logoUrl || '');
     setOrgTaxRate(org.defaultTaxRate);
     setOrgErr(null);
   };
@@ -2645,6 +2727,7 @@ export function SettingsPage() {
         address: orgAddress,
         phone: orgPhone,
         email: orgEmail,
+        logoUrl: orgLogoUrl,
         defaultTaxRate: orgTaxRate,
       });
       await queryClient.invalidateQueries({ queryKey: ['organizations'] });
@@ -2711,13 +2794,27 @@ export function SettingsPage() {
         {activeOrg && (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div>
-                <span className="text-[11px] font-mono uppercase text-blue-600 dark:text-blue-400">
-                  Société active · {activeOrg.code}
-                </span>
-                <h2 className="text-base font-display font-bold text-slate-900 dark:text-slate-100">
-                  {activeOrg.name}
-                </h2>
+              <div className="flex items-center gap-3">
+                {activeOrg.logoUrl ? (
+                  <img
+                    src={activeOrg.logoUrl}
+                    alt={activeOrg.name}
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 rounded-md object-contain bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 p-1 shrink-0"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-400 shrink-0">
+                    <Building2 className="w-5 h-5" />
+                  </div>
+                )}
+                <div>
+                  <span className="text-[11px] font-mono uppercase text-blue-600 dark:text-blue-400">
+                    Société active · {activeOrg.code}
+                  </span>
+                  <h2 className="text-base font-display font-bold text-slate-900 dark:text-slate-100">
+                    {activeOrg.name}
+                  </h2>
+                </div>
               </div>
               <button
                 type="button"
@@ -2775,10 +2872,20 @@ export function SettingsPage() {
                       <tr key={o.id} className="h-11">
                         <td className="px-4 py-2 font-mono font-semibold">{o.code}</td>
                         <td className="px-4 py-2 font-medium text-slate-900 dark:text-slate-100">
-                          {o.name}
-                          {isCurrent && (
-                            <span className="ml-2 text-[10px] font-mono text-blue-600 dark:text-blue-400">(active)</span>
-                          )}
+                          <div className="flex items-center gap-2">
+                            {o.logoUrl && (
+                              <img
+                                src={o.logoUrl}
+                                alt={o.name}
+                                referrerPolicy="no-referrer"
+                                className="w-6 h-6 rounded object-contain border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-0.5 shrink-0"
+                              />
+                            )}
+                            <span>{o.name}</span>
+                            {isCurrent && (
+                              <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400">(active)</span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-2 font-mono">{o.baseCurrency}</td>
                         <td className="px-4 py-2 font-mono">{o.defaultTaxRate}%</td>
@@ -2972,6 +3079,13 @@ export function SettingsPage() {
               <label className="block text-xs font-medium mb-1">Adresse</label>
               <input type="text" value={orgAddress} onChange={(e) => setOrgAddress(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950" />
             </div>
+            <ImageUploadField
+              label="Logo de l’entreprise"
+              value={orgLogoUrl}
+              onChange={setOrgLogoUrl}
+              shape="square"
+              fallbackText={editingOrg?.code || orgName}
+            />
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
               <button type="button" onClick={() => setEditingOrg(null)} className="px-4 py-2 text-xs bg-slate-100 dark:bg-slate-800 rounded-md">{t('common.cancel')}</button>
               <button type="submit" disabled={orgSaving} className="px-4 py-2 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-md disabled:opacity-60">{orgSaving ? 'Enregistrement…' : t('common.save')}</button>

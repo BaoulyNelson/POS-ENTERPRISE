@@ -20,6 +20,7 @@ class Organization(models.Model):
     address = models.TextField(blank=True)
     phone = models.CharField(max_length=64, blank=True)
     email = models.EmailField(blank=True)
+    logo_url = models.TextField(blank=True, default='')
     is_active = models.BooleanField(default=True)
 
     def __str__(self) -> str:

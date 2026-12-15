@@ -714,3 +714,61 @@ class EndToEndAuditValidationTests(APITestCase):
         c_react = self.client.patch(f'/api/v1/customers/{cid}/', {'isActive': True}, format='json', **hdr)
         self.assertEqual(c_react.status_code, 200)
         self.assertTrue(c_react.data['isActive'])
+
+    def test_06_org_logo_and_user_avatar_profile_persistence(self):
+        hdr = self._headers()
+        tiny_png = (
+            'data:image/png;base64,'
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF9sAAAAASUVORK5CYII='
+        )
+        # Update org logoUrl & verify persistence + XSS scheme rejection
+        org_patch = self.client.patch(
+            '/api/v1/organizations/org-caraibe/',
+            {'logoUrl': tiny_png, 'phone': '+509 2811-5555'},
+            format='json',
+            **hdr,
+        )
+        self.assertEqual(org_patch.status_code, 200)
+        self.assertEqual(org_patch.data['logoUrl'], tiny_png)
+        org_db = Organization.objects.get(id='org-caraibe')
+        self.assertEqual(org_db.logo_url, tiny_png)
+
+        bad_org = self.client.patch(
+            '/api/v1/organizations/org-caraibe/',
+            {'logoUrl': 'javascript:alert(1)'},
+            format='json',
+            **hdr,
+        )
+        self.assertEqual(bad_org.status_code, 400)
+
+        # Update employee avatarUrl via /users/<pk>/
+        cashier = User.objects.get(email='rm.jeanbaptiste@caraibedistribution.ht')
+        emp_patch = self.client.patch(
+            f'/api/v1/users/{cashier.id}/',
+            {'avatarUrl': tiny_png},
+            format='json',
+            **hdr,
+        )
+        self.assertEqual(emp_patch.status_code, 200)
+        self.assertEqual(emp_patch.data['avatarUrl'], tiny_png)
+
+        # Cashier updates own profile via /auth/profile/ (no admin.users required)
+        self.client.force_authenticate(user=cashier)
+        self_patch = self.client.patch(
+            '/api/v1/auth/profile/',
+            {'fullName': 'Rose-Marie Cash', 'avatarUrl': 'https://cdn.example.com/rm.jpg'},
+            format='json',
+            HTTP_X_ORGANIZATION_ID='org-caraibe',
+        )
+        self.assertEqual(self_patch.status_code, 200)
+        self.assertEqual(self_patch.data['fullName'], 'Rose-Marie Cash')
+        self.assertEqual(self_patch.data['avatarUrl'], 'https://cdn.example.com/rm.jpg')
+        cashier.refresh_from_db()
+        self.assertEqual(cashier.avatar_url, 'https://cdn.example.com/rm.jpg')
+
+        bad_prof = self.client.patch(
+            '/api/v1/auth/profile/',
+            {'avatarUrl': 'data:text/html;base64,PHNjcmlwdD4='},
+            format='json',
+        )
+        self.assertEqual(bad_prof.status_code, 400)

@@ -20,6 +20,7 @@ export const ht = {
     edit: 'Modifye',
     create: 'Kreye',
     exportCsv: 'Ekspòte CSV',
+    exportPdf: 'Ekspòte PDF',
     print: 'Enprime',
     download: 'Telechaje',
     close: 'Fèmen',

@@ -51,7 +51,7 @@ class User(AbstractBaseUser, PermissionsMixin):
     role_name = models.CharField(max_length=64, default='Caissier')
     permissions = models.JSONField(default=list)
     mfa_enabled = models.BooleanField(default=False)
-    avatar_url = models.CharField(max_length=512, blank=True, null=True)
+    avatar_url = models.TextField(blank=True, null=True)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     last_login_at = models.DateTimeField(null=True, blank=True)

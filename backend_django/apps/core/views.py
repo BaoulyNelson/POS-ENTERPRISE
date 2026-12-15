@@ -16,6 +16,7 @@ from apps.core.models import (
     Warehouse,
     gen_id,
 )
+from apps.core.media import validate_image_url
 from apps.core.permissions import has_app_permission, require_permission
 from apps.core.serializers import (
     AppNotificationSerializer,
@@ -76,6 +77,11 @@ def list_organizations(request):
     except Exception:
         return Response({'code': 'INVALID_TAX', 'detail': 'Taux de taxe invalide.'}, status=status.HTTP_400_BAD_REQUEST)
 
+    try:
+        logo_url = validate_image_url(data.get('logoUrl'))
+    except ValueError as exc:
+        return Response({'code': 'INVALID_IMAGE_URL', 'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
     with transaction.atomic():
         org = Organization.objects.create(
             id=gen_id('org'),
@@ -91,6 +97,7 @@ def list_organizations(request):
             address=str(data.get('address', '')).strip(),
             phone=str(data.get('phone', '')).strip(),
             email=str(data.get('email', '')).strip(),
+            logo_url=logo_url,
             is_active=True,
         )
         branch = Branch.objects.create(
@@ -215,6 +222,11 @@ def organization_detail(request, pk: str):
         org.phone = str(data['phone']).strip()
     if 'email' in data:
         org.email = str(data['email']).strip()
+    if 'logoUrl' in data:
+        try:
+            org.logo_url = validate_image_url(data.get('logoUrl'))
+        except ValueError as exc:
+            return Response({'code': 'INVALID_IMAGE_URL', 'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     if 'defaultTaxRate' in data:
         try:
             org.default_tax_rate = Decimal(str(data['defaultTaxRate']))

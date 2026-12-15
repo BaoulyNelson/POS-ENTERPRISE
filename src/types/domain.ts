@@ -58,6 +58,7 @@ export interface Organization {
   address: string;
   phone: string;
   email: string;
+  logoUrl?: string;
   isActive: boolean;
 }
 

@@ -53,6 +53,7 @@ import type {
   User,
   Warehouse,
 } from '@/src/types/domain';
+import { sanitizeImageUri } from '@/src/utils/imageUpload';
 import {
   addMoney,
   calculateCartTotals,
@@ -1609,16 +1610,18 @@ export const apiClient = {
     address?: string;
     phone?: string;
     email?: string;
+    logoUrl?: string;
     initialBranchName?: string;
     initialBranchCity?: string;
   }): Promise<Organization & { defaultBranchId?: string; defaultRegisterId?: string }> {
     const state = useAppStore.getState();
+    const cleanedLogo = sanitizeImageUri(input.logoUrl);
     if (state.apiMode !== 'demo') {
       return djangoFetch<Organization & { defaultBranchId?: string; defaultRegisterId?: string }>(
         '/organizations/',
         {
           method: 'POST',
-          body: JSON.stringify(input),
+          body: JSON.stringify({ ...input, logoUrl: cleanedLogo || '' }),
         }
       );
     }
@@ -1672,6 +1675,7 @@ export const apiClient = {
       address: input.address?.trim() || 'Port-au-Prince, Haïti',
       phone: input.phone?.trim() || '',
       email: input.email?.trim() || '',
+      logoUrl: cleanedLogo,
       isActive: true,
     };
     getDemoDb().organizations.push(newOrg);
@@ -2579,14 +2583,16 @@ export const apiClient = {
     branchIds: string[];
     defaultBranchId?: string;
     mfaEnabled?: boolean;
+    avatarUrl?: string;
     invitationMode: 'INVITE' | 'PASSWORD';
     password?: string;
   }): Promise<User & { invitationStatus?: 'INVITED' | 'ACTIVE'; inviteToken?: string }> {
     const state = useAppStore.getState();
+    const cleanedAvatar = sanitizeImageUri(input.avatarUrl);
     if (state.apiMode !== 'demo') {
       return djangoFetch<User & { invitationStatus?: 'INVITED' | 'ACTIVE'; inviteToken?: string }>('/users/', {
         method: 'POST',
-        body: JSON.stringify(input),
+        body: JSON.stringify({ ...input, avatarUrl: cleanedAvatar || '' }),
       });
     }
 
@@ -2663,6 +2669,7 @@ export const apiClient = {
       roleName: customRoleDef ? customRoleDef.name : roleLabels[normalizedRole as RoleCode],
       permissions: customRoleDef ? [...customRoleDef.permissions] : ROLE_PERMISSION_MAP[normalizedRole as RoleCode],
       mfaEnabled: Boolean(input.mfaEnabled),
+      avatarUrl: cleanedAvatar,
       isActive: true,
       lastLoginAt: nowIso,
     };
@@ -2764,6 +2771,66 @@ export const apiClient = {
       throw { code: 'EXPIRED_TOKEN', message: 'Invitation introuvable ou expirée.', status: 400 } satisfies ApiError;
     }
     return { user: matched, token: null };
+  },
+
+  async updateOwnProfile(input: {
+    fullName?: string;
+    avatarUrl?: string | null;
+  }): Promise<User> {
+    const state = useAppStore.getState();
+    const cleanedAvatar =
+      input.avatarUrl === undefined ? undefined : sanitizeImageUri(input.avatarUrl);
+
+    if (state.apiMode !== 'demo') {
+      const payload: Record<string, unknown> = {};
+      if (input.fullName !== undefined) payload.fullName = input.fullName.trim();
+      if (input.avatarUrl !== undefined) payload.avatarUrl = cleanedAvatar || '';
+      const updated = await djangoFetch<User>('/auth/profile/', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      useAppStore.getState().updateCurrentUser(updated);
+      return updated;
+    }
+
+    if (input.fullName !== undefined && !input.fullName.trim()) {
+      throw { code: 'VALIDATION_ERROR', message: 'Nom complet requis.', status: 400 } satisfies ApiError;
+    }
+
+    const db = getDemoDb();
+    const target = db.users.find((u) => u.id === state.currentUser.id);
+    const updatedUser: User = target
+      ? target
+      : { ...state.currentUser };
+
+    if (input.fullName !== undefined) {
+      updatedUser.fullName = input.fullName.trim();
+    }
+    if (input.avatarUrl !== undefined) {
+      updatedUser.avatarUrl = cleanedAvatar;
+    }
+    const nextCurrent: User = {
+      ...state.currentUser,
+      fullName: updatedUser.fullName,
+      avatarUrl: updatedUser.avatarUrl,
+    };
+    useAppStore.getState().updateCurrentUser(nextCurrent);
+
+    db.auditLogs.unshift({
+      id: createUuid(),
+      correlationId: `corr-prf-${nextCurrent.id.slice(0, 6)}`,
+      organizationId: state.activeOrganizationId,
+      branchId: state.activeBranchId,
+      deviceId: 'WEB-PROFILE',
+      userId: nextCurrent.id,
+      userName: nextCurrent.fullName,
+      action: 'PROFILE_UPDATED',
+      entity: 'User',
+      entityId: nextCurrent.email,
+      newState: `${nextCurrent.fullName} (avatar=${nextCurrent.avatarUrl ? 'yes' : 'no'})`,
+      createdAt: new Date().toISOString(),
+    });
+    return { ...nextCurrent };
   },
   ...crudPhase1,
   ...crudPhase2,

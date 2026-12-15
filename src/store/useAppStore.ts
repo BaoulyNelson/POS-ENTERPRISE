@@ -41,6 +41,7 @@ interface AppState {
 
   // Actions
   login: (user?: User, token?: string | null) => void;
+  updateCurrentUser: (user: User) => void;
   logout: () => void;
   switchRolePreview: (role: RoleCode) => void;
   setOrganization: (
@@ -196,6 +197,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         currentUser: next.currentUser,
         authToken: next.authToken,
       };
+    }),
+
+  updateCurrentUser: (user) =>
+    set((state) => {
+      const next = { ...state, currentUser: user };
+      savePersistedSession(next);
+      return { currentUser: user };
     }),
 
   logout: () =>
